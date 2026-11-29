@@ -8,6 +8,7 @@ from app.core.database import AsyncSessionLocal
 from app.models import Bot, Position, Order
 from app.domain.trading.entities import OrderInfo
 from app.domain.trading.position_calculator import PositionCalculator
+from app.domain.trading.atr_sizing import atr_entry_sizing
 from app.adapters.bybit_market_data import BybitMarketDataAdapter
 from app.adapters.executor_factory import build_executor
 from app.adapters.websocket_publisher import WebSocketPublisherAdapter
@@ -172,13 +173,16 @@ class StrategyEngine:
             self.calculator.add_order(OrderInfo(order.order_number, order.price, order.size))
 
     @_in_session
-    async def manual_entry(self, account_balance: float = None) -> Dict:
+    async def manual_entry(self, account_balance: float = None, size_usdt: Optional[float] = None,
+                           sl_percent: Optional[float] = None) -> Dict:
+        """size_usdt/sl_percent — объём и стоп этой сделки вместо пресета (вход по сигналу со стопом от ATR)."""
         if self.straddle:
             return await self.straddle.launch()
         if self.current_state != BotState.IDLE:
             return {"success": False, "error": "Bot not in IDLE state"}
         try:
-            result = await self._open_uc.execute(self.bot, self.calculator, self.db)
+            result = await self._open_uc.execute(self.bot, self.calculator, self.db,
+                                                 size_usdt=size_usdt, sl_percent=sl_percent)
             if result["success"]:
                 self.position = result.pop("position")
                 self.current_state = BotState.PYRAMIDING
@@ -237,12 +241,17 @@ class StrategyEngine:
             logger.error(f"Error in arm_signal_entry: {e}")
             return {"success": False, "error": str(e)}
 
-    async def signal_entry(self) -> Dict:
-        """Вход по сработавшему сигналу — вызывается SignalEntryScheduler."""
+    async def signal_entry(self, atr_pct: Optional[float] = None) -> Dict:
+        """Вход по сработавшему сигналу — вызывается SignalEntryScheduler.
+        Со стопом от ATR (entry_signal.atr_stop_mult): стоп = mult × ATR% от цены входа,
+        объём = risk_per_trade_usdt / стоп%, не больше entry_size_usdt."""
         if self.current_state != BotState.SIGNAL:
             return {"success": False, "error": "Bot not in SIGNAL state"}
+        sizing = atr_entry_sizing(self.bot.config, atr_pct)
+        if isinstance(sizing, str):
+            return {"success": False, "error": sizing}
         self.current_state = BotState.IDLE  # manual_entry принимает только IDLE
-        result = await self.manual_entry()
+        result = await self.manual_entry(**sizing)
         if not result["success"]:
             self.current_state = BotState.SIGNAL
         return result

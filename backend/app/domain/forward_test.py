@@ -112,6 +112,45 @@ FORWARD_TEST_SETS: Dict[str, Dict] = {
         "parts": {"long": {"title": "Лонг · пробой Donchian 20/10 · 6 монет · Базовый", "deposit_usdt": 6000,
                            "max_drawdown_stop_pct": 20}},
     },
+    # Записано 2026-11-29 до старта (research/donchian_single_entry.py T3, research/donchian_ema_card.py).
+    # По заранее записанному критерию на отложенном не подтвердился — проверка на живых данных рядом с базой.
+    "donchian_ema": {
+        "title": "Лонг · Donchian 20 · один вход · стоп ATR · выход EMA20 · 6 монет",
+        "role": "parallel",
+        "started": "2026-11-29",
+        "ends": "2027-02-18",
+        "deposit_usdt": 6000,
+        "compare_with": "donchian/long",
+        "expectations": {
+            "annual_return_pct": 46.7,
+            "max_drawdown_pct": 21.1,  # от пика equity; от пика прибыли — до 46% депозита
+            "worst_month_pct": -9.3,
+            "month_p5_pct": -5.0,
+            "month_median_pct": -0.1,
+            "month_p95_pct": 36.5,
+            "months_positive_pct": 43,
+            "three_months_normal_pct": [-8.7, 58.4],
+            "worst_three_months_history_pct": -12.6,
+            "trades_per_month": 4.1,
+            "avg_trade_days": 11.8,
+            "win_rate_pct": 37.0,
+        },
+        "stop_criteria": [
+            "результат за любые 3 месяца хуже −15% ($900) — хуже худших 3 месяцев истории (−12.6%)",
+            "сверка: вход не на пробое максимума 20 дневок, стоп не 1.5 ATR14 от входа или выход не по EMA20 дневок",
+        ],
+        "not_a_reason": [
+            "серия стопов: около 63% сделок убыточны, медиана сделки −0.5R",
+            "ни одной сделки за месяц: в боковике цена не выходит за канал",
+            "месяц хуже базового Donchian — сравнивать за весь период теста",
+        ],
+        "final": ("заменяет базовый Donchian или делит с ним риск пополам, если за период теста Sharpe и "
+                  "доходность/просадка не хуже базы и сделки совпадают с правилами; хуже — снимается"),
+        "notes": ("тот же вход, что у donchian/long, но один вход со стопом 1.5 ATR, размер из риска 1% и выход "
+                  "по EMA20 дневок; корреляция с базой 0.82 — сравнивать именно с ней"),
+        "parts": {"long": {"title": "Лонг · Donchian 20 · один вход · стоп ATR · выход EMA20 · 6 монет · Базовый",
+                           "deposit_usdt": 6000, "max_drawdown_stop_pct": 25}},
+    },
 }
 
 

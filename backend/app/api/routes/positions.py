@@ -173,6 +173,9 @@ async def set_position_trailing(
         new_sl, _ = calculator.calculate_stop_loss(
             bot.side, calculator.orders, current_price, trailing_enabled=False
         )
+        if not new_sl:
+            # стоп сделки задан на входе (от ATR), из пресета его не восстановить — оставляем как есть
+            new_sl = position.current_sl
 
         sl_pct = calculator.exchange_sl_percent(bot.side)
         # Mirror add_pyramiding_order.py: TP only goes live on the exchange

@@ -58,6 +58,7 @@ async def get_ready_strategy(slug: str):
                 "name": v.name,
                 "description": v.description,
                 "first_order_pct_of_deposit": v.first_order_pct_of_deposit,
+                "risk_pct_of_deposit": v.risk_pct_of_deposit,
                 "bot_preset": s.variant_preset(v),
                 "backtest": v.backtest(),
             }
@@ -97,7 +98,12 @@ async def launch_ready_strategy(
     bots = []
     for leg in s.launch_legs:
         try:
-            config = StrategyConfig(**{**s.variant_preset(variant, leg), "entry_size_usdt": entry_size})
+            preset = {**s.variant_preset(variant, leg), "entry_size_usdt": entry_size}
+            if variant.risk_pct_of_deposit and preset.get("entry_signal"):
+                # размер из риска: стоп сделки стоит risk_pct_of_deposit % депозита
+                preset["entry_signal"] = {**preset["entry_signal"], "risk_per_trade_usdt":
+                                          round(request.deposit_usdt * variant.risk_pct_of_deposit / 100, 2)}
+            config = StrategyConfig(**preset)
         except ValidationError as e:
             raise HTTPException(
                 status_code=400,

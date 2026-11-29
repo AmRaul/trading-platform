@@ -11,8 +11,25 @@ const DEFAULT_ENTRY_SIGNAL: EntrySignal = {
 
 const TF_LABEL: Record<string, string> = { '60': '1h', '240': '4h', D: 'дневке' };
 
+function donchianExit(s: EntrySignal) {
+  return s.donchian_exit_mode === 'ema' ? `EMA${s.exit_ema_period ?? 20}` : `${s.donchian_exit_days ?? 10}`;
+}
+
+function donchianLabel(s: EntrySignal) {
+  const exit = s.donchian_exit_mode === 'ema'
+    ? `ниже EMA${s.exit_ema_period ?? 20} дневок`
+    : `по минимуму ${s.donchian_exit_days ?? 10} дней`;
+  const stop = s.atr_stop_mult
+    ? `, стоп ${s.atr_stop_mult} ATR${s.atr_period ?? 14} от входа, риск $${s.risk_per_trade_usdt ?? '—'}`
+    : '';
+  return `Вход по пробою максимума ${s.donchian_entry_days ?? 20} дней, выход ${exit} (1h)${stop}`;
+}
+
 export function signalName(s: EntrySignal | null | undefined) {
-  if (s?.type === 'donchian') return `Donchian ${s.donchian_entry_days ?? 20}/${s.donchian_exit_days ?? 10}`;
+  if (s?.type === 'donchian') {
+    const stop = s.atr_stop_mult ? ` · стоп ${s.atr_stop_mult} ATR` : '';
+    return `Donchian ${s.donchian_entry_days ?? 20}/${donchianExit(s)}${stop}`;
+  }
   return s?.type === 'supertrend' ? `Supertrend ${s.timeframe}m` : 'MRC';
 }
 
@@ -38,7 +55,7 @@ export default function EntrySignalFields({
           onChange={(e) => onChange(e.target.checked ? { ...DEFAULT_ENTRY_SIGNAL } : null)}
         />
         {value?.type === 'donchian'
-          ? `Вход по пробою максимума ${value.donchian_entry_days ?? 20} дней, выход по минимуму ${value.donchian_exit_days ?? 10} дней (1h)`
+          ? donchianLabel(value)
           : value?.type === 'supertrend'
           ? `Вход по развороту ${signalName(value)}${trendLabel(value)}`
           : 'Вход по сигналу MRC (15m, полоса 2)'}

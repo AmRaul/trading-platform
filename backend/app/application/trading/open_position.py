@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Dict, Optional
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ports.exchange_executor import ExchangeExecutor
@@ -20,8 +20,12 @@ class OpenPositionUseCase:
         self.market_data = market_data
         self.publisher = publisher
 
-    async def execute(self, bot: Bot, calculator: PositionCalculator, db: AsyncSession) -> Dict:
-        order_size_usdt = calculator.calculate_next_order_size()
+    async def execute(self, bot: Bot, calculator: PositionCalculator, db: AsyncSession,
+                      size_usdt: Optional[float] = None, sl_percent: Optional[float] = None) -> Dict:
+        """size_usdt / sl_percent — объём и стоп (% от цены входа) этой сделки вместо пресета:
+        вход со стопом от ATR (domain/trading/atr_sizing.py)."""
+        order_size_usdt = size_usdt or calculator.calculate_next_order_size()
+        sl_override = sl_percent
 
         ticker = await self.market_data.get_ticker(bot.symbol)
         if not ticker:
@@ -31,7 +35,7 @@ class OpenPositionUseCase:
         bot_type = bot.config.get("bot_type", "pyramiding")
         # Страховочные (DCA) и доборы (пирамидинг) ведёт бэкенд через
         # add_to_position — одинаково для любой биржи. Здесь только вход.
-        sl_percent = calculator.calculate_sl_percent(1)  # None means disabled
+        sl_percent = sl_override if sl_override else calculator.calculate_sl_percent(1)  # None means disabled
         tp_percent = calculator.tp_percent_for_order(1)
 
         logger.info(
@@ -88,7 +92,12 @@ class OpenPositionUseCase:
 
         calculator.add_order(OrderInfo(1, current_price, order_size_usdt))
 
-        sl_price, _ = calculator.calculate_stop_loss(bot.side, calculator.orders, current_price)
+        if sl_override:
+            # стоп этой сделки — от фактической цены входа; дальше его не двигает никто (sl_initial = None)
+            sl_price = current_price * (1 - sl_override / 100) if bot.side == "LONG" \
+                else current_price * (1 + sl_override / 100)
+        else:
+            sl_price, _ = calculator.calculate_stop_loss(bot.side, calculator.orders, current_price)
         position.current_sl = sl_price
 
         bot.state = "PYRAMIDING"

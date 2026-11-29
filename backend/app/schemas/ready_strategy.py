@@ -52,6 +52,8 @@ class ReadyStrategyVariant(BaseModel):
     name: str
     description: str
     first_order_pct_of_deposit: float
+    # размер из риска: риск сделки в % депозита; first_order_pct_of_deposit тогда — потолок позиции
+    risk_pct_of_deposit: Optional[float] = None
     bot_preset: dict
     backtest: ReadyStrategyBacktest
 
