@@ -30,6 +30,16 @@ class EntrySignalConfig(BaseModel):
     # Donchian: канал по закрытым дневкам; выход проверяется планировщиком на каждой свече timeframe
     donchian_entry_days: int = Field(default=20, ge=2, le=200)
     donchian_exit_days: int = Field(default=10, ge=2, le=200)
+    # Выход: channel — пробой канала donchian_exit_days; ema — close ниже EMA(exit_ema_period) закрытых дневок
+    donchian_exit_mode: str = Field(default="channel", pattern="^(channel|ema)$")
+    exit_ema_period: int = Field(default=20, ge=2, le=200)
+    # Стоп от ATR на входе (research/donchian_single_entry.py): стоп = atr_stop_mult × ATR(atr_period)
+    # закрытых дневок в % от цены входа, фиксируется на сделку и не двигается. None — выключено.
+    atr_stop_mult: Optional[float] = Field(default=None, gt=0, le=10)
+    atr_period: int = Field(default=14, ge=2, le=100)
+    # Размер из риска: объём = risk_per_trade_usdt / стоп%, но не больше entry_size_usdt.
+    # Работает только вместе с atr_stop_mult; None — объём = entry_size_usdt.
+    risk_per_trade_usdt: Optional[float] = Field(default=None, gt=0, le=10000)
 
 
 class StrategyConfig(BaseModel):

@@ -175,7 +175,28 @@ function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: a
             />
           </div>
 
-          {depositNum > 0 && (
+          {depositNum > 0 && variant.risk_pct_of_deposit && (
+            // размер из риска: объём каждой сделки = риск / стоп%, first_order_pct_of_deposit — потолок
+            <div className="bg-gray-900 rounded p-3 text-sm space-y-1">
+              <div className="flex justify-between">
+                <span className="text-gray-400">Риск на сделку ({variant.risk_pct_of_deposit}%) — убыток по стопу</span>
+                <span>${(Math.round(depositNum * variant.risk_pct_of_deposit) / 100).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-400">
+                  Позиция не больше ({variant.first_order_pct_of_deposit}%){legs.length > 1 ? ` × ${legs.length} ботов` : ''}
+                </span>
+                <span>${firstOrder.toFixed(0)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-400">Маржа максимум ({preset.leverage}x{legs.length > 1 ? `, ${legs.length} монет` : ''})</span>
+                <span>${(firstOrder * legs.length / preset.leverage).toFixed(0)}</span>
+              </div>
+              <p className="text-xs text-gray-500">Объём считается на входе от волатильности монеты: чем шире стоп, тем меньше позиция</p>
+            </div>
+          )}
+
+          {depositNum > 0 && !variant.risk_pct_of_deposit && (
             <div className="bg-gray-900 rounded p-3 text-sm space-y-1">
               <div className="flex justify-between">
                 <span className="text-gray-400">
@@ -308,7 +329,9 @@ export default function ReadyStrategyPage() {
                           <span className="font-semibold">{v.name}</span>
                           <span className="text-green-500 font-semibold">≈{signed(vm.avg_annual_return_pct)} в год</span>
                         </div>
-                        <p className="text-xs text-gray-400 mt-1">Просадка до {vm.max_drawdown_pct}% · первый ордер ≈{v.first_order_pct_of_deposit}% депозита</p>
+                        <p className="text-xs text-gray-400 mt-1">Просадка до {vm.max_drawdown_pct}% · {v.risk_pct_of_deposit
+                          ? `риск ${v.risk_pct_of_deposit}% депозита на сделку`
+                          : `первый ордер ≈${v.first_order_pct_of_deposit}% депозита`}</p>
                         <p className="text-xs text-gray-500 mt-2">{v.description}</p>
                       </button>
                     );

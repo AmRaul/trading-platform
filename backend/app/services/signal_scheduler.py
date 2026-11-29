@@ -103,7 +103,7 @@ class SignalEntryScheduler:
                 f"risk_zone={signal.risk_zone} trend_ok={signal.trend_ok} → {signal.reason}"
             )
             if signal.triggered:
-                await self._enter(bot.id)
+                await self._enter(bot.id, signal.atr_pct)
 
     async def _check_exits(self, bots, now_ms: int):
         for bot in bots:
@@ -140,13 +140,13 @@ class SignalEntryScheduler:
         else:
             logger.error(f"[SIGNAL_EXIT] bot={bot_id} failed: {result.get('error')}")
 
-    async def _enter(self, bot_id: int):
+    async def _enter(self, bot_id: int, atr_pct=None):
         from app.services.strategy import StrategyEngine
 
         async with AsyncSessionLocal() as db:
             engine = StrategyEngine(bot_id, db)
             await engine.initialize()
-            result = await engine.signal_entry()
+            result = await engine.signal_entry(atr_pct=atr_pct)
         if result.get("success"):
             logger.info(f"[SIGNAL_ENTRY] bot={bot_id} opened @ {result.get('price')}")
         else:

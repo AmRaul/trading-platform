@@ -24,6 +24,13 @@ export interface EntrySignal {
   trend_timeframe: string;  // '60' | '240' | 'D'
   donchian_entry_days?: number;
   donchian_exit_days?: number;
+  // выход: channel — минимум donchian_exit_days дней; ema — close ниже EMA(exit_ema_period) дневок
+  donchian_exit_mode?: 'channel' | 'ema';
+  exit_ema_period?: number;
+  // стоп = atr_stop_mult × ATR дневок от входа, объём из риска risk_per_trade_usdt
+  atr_stop_mult?: number | null;
+  atr_period?: number;
+  risk_per_trade_usdt?: number | null;
 }
 
 /** StrategyConfig */

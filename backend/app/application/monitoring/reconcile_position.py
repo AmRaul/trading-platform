@@ -103,7 +103,13 @@ class ReconcilePositionUseCase:
         if candles[-1]["timestamp"] + REPLAY_INTERVAL_MS < end_ms - 2 * REPLAY_INTERVAL_MS:
             notes.append("Свечи загружены не до конца сделки (слишком длинная) — сверен только начальный отрезок.")
 
-        replay = replay_position(cfg, bot.side, live_orders[0]["price"], entry_ms, candles,
+        replay_cfg = cfg
+        if (entry_signal or {}).get("atr_stop_mult") and position.current_sl:
+            # стоп от ATR и объём из риска — свои у каждой сделки: в повтор — фактические, с входа
+            first = live_orders[0]["price"]
+            replay_cfg = {**cfg, "entry_size_usdt": filled[0].size,
+                          "sl_initial": round(abs(position.current_sl / first - 1) * 100, 6)}
+        replay = replay_position(replay_cfg, bot.side, live_orders[0]["price"], entry_ms, candles,
                                  interval_ms=REPLAY_INTERVAL_MS, trailing_enabled=position.trailing_enabled)
         cmp = compare_with_replay(live_orders, live_exit, replay)
         if live_exit is None and replay.is_open and position.current_sl and replay.current_sl:

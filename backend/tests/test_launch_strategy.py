@@ -214,3 +214,20 @@ async def test_donchian_paper_launch_joins_forward_test_real_does_not():
     mrc = await launch_ready_strategy(SLUG, LaunchRequest(variant_key="conservative", deposit_usdt=5700,
                                       exchange="paper"), _db(), _user())
     assert mrc[0].forward_test is None
+
+
+@pytest.mark.asyncio
+async def test_launch_donchian_ema_sets_risk_from_deposit():
+    """Donchian «один вход»: объём из риска — risk_per_trade_usdt = 1% депозита, entry_size_usdt — потолок."""
+    db = _db()
+    req = LaunchRequest(variant_key="base", deposit_usdt=6000, exchange="paper")
+    await launch_ready_strategy("donchian-ema-6", req, db, _user())
+    bots = [c.args[0] for c in db.add.call_args_list]
+    assert [b.symbol for b in bots] == ["BTCUSDT", "ETHUSDT", "SOLUSDT", "AVAXUSDT", "LINKUSDT", "XRPUSDT"]
+    for b in bots:
+        sig = b.config["entry_signal"]
+        assert sig["risk_per_trade_usdt"] == pytest.approx(60.0)
+        assert sig["atr_stop_mult"] == 1.5 and sig["donchian_exit_mode"] == "ema" and sig["exit_ema_period"] == 20
+        assert b.config["entry_size_usdt"] == pytest.approx(3000.0)
+        assert b.config["sl_initial"] is None and b.config["order_count"] == 1
+        assert b.forward_test == "donchian_ema/long" and b.state == "SIGNAL"

@@ -3,7 +3,9 @@
   - «MRC + фильтр тренда» (services/backtester/research/mrc_dca_trend_long.py);
   - «разворот Supertrend + режим тренда» (services/backtester/research/trend_pullback_pyramid.py);
   - «пробой канала Donchian по дневкам» (services/backtester/research/long_trend_classic.py, V2):
-    вход — close сигнальной свечи выше максимума N закрытых дневок, выход — close ниже минимума M дневок.
+    вход — close сигнальной свечи выше максимума N закрытых дневок, выход — close ниже минимума M дневок;
+    вариант «один вход» (research/donchian_single_entry.py, T3): выход — close ниже EMA20 закрытых дневок,
+    стоп — 1.5 ATR14 дневок от входа (ATR считается здесь, на сигнале входа).
 
 На вход только ЗАКРЫТЫЕ свечи (самая старая первой). Решение принимается по
 последней закрытой свече сигнального ТФ и последней закрытой свече трендового ТФ —
@@ -28,6 +30,8 @@ class EntrySignalResult:
     reason: str = ""
     # биржа не отдала свечи (ошибка/таймаут) — планировщик повторит проверку той же свечи
     data_missing: bool = False
+    # ATR закрытых дневок в % от цены (только Donchian с atr_stop_mult) — для стопа и размера на входе
+    atr_pct: Optional[float] = None
 
 
 def _frame(candles: List[Dict]) -> pd.DataFrame:
@@ -132,6 +136,18 @@ def _donchian_level(daily: Optional[List[Dict]], days: int, kind: str):
     return max(c["high"] for c in window) if kind == "high" else min(c["low"] for c in window)
 
 
+def atr_pct(daily: Optional[List[Dict]], period: int) -> Optional[float]:
+    """Среднее за period закрытых дневок true range / close, в % — как в исследовании:
+    TR = max(high−low, |high−prev close|, |low−prev close|), ATR = rolling(period).mean() от TR/close."""
+    if not daily or len(daily) < period + 1:
+        return None
+    vals = []
+    for prev, c in zip(daily[-period - 1:-1], daily[-period:]):
+        tr = max(c["high"] - c["low"], abs(c["high"] - prev["close"]), abs(c["low"] - prev["close"]))
+        vals.append(tr / c["close"])
+    return sum(vals) / period * 100
+
+
 def evaluate_donchian_entry(
     side: str,
     signal_candles: List[Dict],
@@ -150,19 +166,31 @@ def evaluate_donchian_entry(
     close = float(signal_candles[-1]["close"])
     hit = close > level if side == "LONG" else close < level
     reason = "сигнал" if hit else f"close {close:g} {'≤' if side == 'LONG' else '≥'} канал {days}д {level:g}"
-    return EntrySignalResult(bool(hit), None, None, close, float(level), reason)
+    atr = None
+    if cfg.get("atr_stop_mult"):
+        atr = atr_pct(trend_candles, cfg.get("atr_period", 14))
+        if atr is None:
+            return EntrySignalResult(False, reason="мало дневных свечей для ATR")
+    return EntrySignalResult(bool(hit), None, None, close, float(level), reason, atr_pct=atr)
 
 
 def evaluate_donchian_exit(side: str, signal_candles: List[Dict], daily: Optional[List[Dict]],
                            cfg: Dict) -> EntrySignalResult:
     """Выход: LONG — close последней закрытой свечи ниже минимума donchian_exit_days закрытых дневок
-    (SHORT — выше максимума). trend_ema в результате — уровень выхода."""
-    days = cfg.get("donchian_exit_days", 10)
+    (SHORT — выше максимума); donchian_exit_mode=ema — ниже EMA(exit_ema_period) закрытых дневок.
+    trend_ema в результате — уровень выхода."""
     if not signal_candles:
         return EntrySignalResult(False, reason="нет закрытых свечей")
-    level = _donchian_level(daily, days, "low" if side == "LONG" else "high")
-    if level is None:
-        return EntrySignalResult(False, reason=f"мало дневных свечей для канала {days} дней")
+    if cfg.get("donchian_exit_mode", "channel") == "ema":
+        period = cfg.get("exit_ema_period", 20)
+        if not daily or len(daily) < period * 3:
+            return EntrySignalResult(False, reason=f"мало дневных свечей для EMA{period}")
+        level = float(_frame(daily)["close"].ewm(span=period, adjust=False).mean().iloc[-1])
+    else:
+        days = cfg.get("donchian_exit_days", 10)
+        level = _donchian_level(daily, days, "low" if side == "LONG" else "high")
+        if level is None:
+            return EntrySignalResult(False, reason=f"мало дневных свечей для канала {days} дней")
     close = float(signal_candles[-1]["close"])
     hit = close < level if side == "LONG" else close > level
     reason = "выход" if hit else f"держим: close {close:g}, выход за {level:g}"
