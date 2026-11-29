@@ -28,6 +28,10 @@ docker run --rm -v "$PWD":/w:ro -v /tmp/out:/out -w /w/services/backtester \
 | `mrc_dca_trend_long.py` | карточка «MRC DCA · BTC 15m Long» |
 | `short_portfolio.py` | портфель шортов: сигнал, сделки по монетам, статистика |
 | `trend_pullback_pyramid.py` | режим 4h + триггеры 15m (откат / Supertrend) |
+| `donchian_single_entry.py` | Donchian 20 одним входом: стоп 1.5 ATR, размер из риска 1%, три выхода (T1–T3) |
+| `donchian_ema_card.py` | карточка «Лонг · Donchian 20 · один вход · стоп ATR · выход EMA20» и ожидания форвард-теста (`--out`) |
+| `verify_donchian_ema_live.py` | сверка живого выхода по EMA20 и ATR с исследованием |
+| `entry_quality.py` | разбор входов: MAE/MFE у Donchian и шорта альтов (обучающий период) |
 | `donchian_pyramid.py` | общие утилиты: загрузка данных, `vol_unit`, `SPLIT` (07.2024), симуляция |
 | `verify_supertrend_live.py` | сверка Supertrend бэктеста с живым расчётом |
 | остальные | ранние гипотезы (Donchian, MRC + Supertrend, straddle) |

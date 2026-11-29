@@ -56,3 +56,6 @@ TECH_LEAD_REVIEW.md
 # их выходные файлы — нет: пишутся в --out вне репозитория
 services/backtester/research/*.json
 services/backtester/research/*.csv
+
+# кэш компилятора TypeScript — меняется при каждой сборке
+*.tsbuildinfo
