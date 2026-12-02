@@ -147,23 +147,31 @@ def download_bybit_15m(coin: str, start: pd.Timestamp = START - pd.Timedelta(day
     """История 15m линейного фьючерса Bybit (публичный API, без ключа) — постранично назад по 1000."""
     import requests
 
-    def http_get(params, tries=5):
-        for attempt in range(tries):  # сеть/DNS иногда моргают — 200 страниц подряд без повторов не пройдут
-            try:
-                return requests.get("https://api.bybit.com/v5/market/kline", params=params, timeout=20).json()
-            except requests.RequestException:
-                if attempt == tries - 1:
-                    raise
-                time.sleep(2 * (attempt + 1))
+    def http_get(params):
+        return requests.get("https://api.bybit.com/v5/market/kline", params=params, timeout=20).json()
 
-    get = get or http_get
+    def page(params, tries=6):
+        """Страница истории. Ошибка Bybit (лимит запросов и т.п.) — повтор, а не конец истории:
+        иначе сохранится обрывок, и ensure_data дальше будет считать его полной историей."""
+        for attempt in range(tries):  # сеть/DNS и лимиты иногда моргают — 200 страниц подряд без повторов не пройдут
+            try:
+                body = (get or http_get)(params)
+                if body.get("retCode") in (0, None):
+                    return body
+                err = RuntimeError(f"Bybit retCode {body.get('retCode')}: {body.get('retMsg')}")
+            except (requests.RequestException, ValueError) as e:
+                err = e
+            if attempt == tries - 1:
+                raise RuntimeError(f"история {coin}USDT не скачалась: {err}") from err
+            time.sleep(2 * (attempt + 1))
+
     out: Dict[int, List] = {}
     cursor = int(end.timestamp() * 1000)
     stop = int(start.timestamp() * 1000)
     for _ in range(400):
-        body = get({"category": "linear", "symbol": f"{coin}USDT", "interval": "15", "limit": 1000, "end": cursor})
+        body = page({"category": "linear", "symbol": f"{coin}USDT", "interval": "15", "limit": 1000, "end": cursor})
         rows = (body.get("result") or {}).get("list") or []
-        if body.get("retCode") not in (0, None) or not rows:
+        if not rows:  # пустая страница без ошибки — дошли до листинга монеты
             break
         for r in rows:
             out[int(r[0])] = r
@@ -179,7 +187,9 @@ def download_bybit_15m(coin: str, start: pd.Timestamp = START - pd.Timedelta(day
                        for t, r in sorted(out.items()) if t >= stop])
     DATA.mkdir(parents=True, exist_ok=True)
     path = DATA / f"{coin}USDT_15m_bybit_futures.csv"
-    df.to_csv(path, index=False)
+    tmp = path.with_suffix(".csv.tmp")  # файл появляется целиком или не появляется
+    df.to_csv(tmp, index=False)
+    tmp.replace(path)
     return path
 
 
