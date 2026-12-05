@@ -383,23 +383,29 @@ export default function BotsPage() {
                     Закрыть
                   </button>
                 )}
+              </div>
+              {/* Служебные: график, настройки, удалить — отдельным рядом одной высоты */}
+              <div className="flex gap-1.5 mt-1.5">
                 <Link
                   href={`/chart?bot=${bot.id}`}
-                  className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded ml-1"
+                  className="flex-1 inline-flex items-center justify-center gap-1 h-7 px-2 bg-gray-700 hover:bg-gray-600 rounded text-xs"
                   title="График: индикаторы, сигналы и ордера бота"
                 >
                   <LineChart size={13} />
+                  График
                 </Link>
                 <button
                   onClick={() => setEditBot(bot)}
-                  className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded"
+                  className="flex-1 inline-flex items-center justify-center gap-1 h-7 px-2 bg-gray-700 hover:bg-gray-600 rounded text-xs"
                   title={bot.state !== 'IDLE' ? 'Изменения применятся со следующей сделки' : 'Настройки'}
                 >
                   <Settings size={13} />
+                  Настройки
                 </button>
                 <button
                   onClick={() => { if (confirm('Удалить бота?')) deleteMutation.mutate(bot.id); }}
-                  className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded"
+                  className="inline-flex items-center justify-center h-7 w-9 bg-gray-700 hover:bg-red-700 rounded"
+                  title="Удалить бота"
                 >
                   <Trash2 size={13} />
                 </button>
