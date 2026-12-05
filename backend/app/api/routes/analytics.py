@@ -6,12 +6,12 @@
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.bybit_market_data import BybitMarketDataAdapter
@@ -277,6 +277,89 @@ async def trades(
     if bot_id is not None:
         q = q.where(Trade.bot_id == bot_id)
     return (await db.execute(q.order_by(Trade.closed_at).limit(10_000))).scalars().all()
+
+
+CHART_TIMEFRAMES = {"1", "3", "5", "15", "30", "60", "120", "240", "D"}
+CHART_MAX_HOURS = 24 * 60
+
+
+def _ms(dt: Optional[datetime]) -> Optional[int]:
+    return int(dt.timestamp() * 1000) if dt else None
+
+
+@router.get("/chart")
+async def bots_chart(
+    symbol: Optional[str] = Query(None, min_length=3, max_length=30),
+    bot_ids: Optional[str] = Query(None, description="через запятую; без них — все боты по symbol"),
+    timeframe: Optional[str] = Query(None),
+    hours: int = Query(72, ge=1, le=CHART_MAX_HOURS),
+    until: Optional[datetime] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """График по монете: свечи Bybit, индикаторы и сигналы ботов (их параметры и их код сигнала),
+    ордера, выходы и открытая позиция каждого бота — на любой бирже (paper, Cryptorg, Bybit)."""
+    from app.application.monitoring.bot_chart import build_chart, default_timeframe
+    from app.core.redis import get_position_state
+
+    q = select(Bot).where(Bot.user_id == current_user.id)
+    if bot_ids:
+        try:
+            ids = [int(x) for x in bot_ids.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="bot_ids: числа через запятую")
+        q = q.where(Bot.id.in_(ids))
+    elif symbol:
+        q = q.where(Bot.symbol == symbol.upper())
+    else:
+        raise HTTPException(status_code=400, detail="нужен symbol или bot_ids")
+    bots = (await db.execute(q.order_by(Bot.id))).scalars().all()
+    if bot_ids and not bots:
+        raise HTTPException(status_code=404, detail="Боты не найдены")
+    sym = (bots[0].symbol if bots else symbol).upper()
+    if any(b.symbol != sym for b in bots):
+        raise HTTPException(status_code=400, detail="у ботов разные монеты — график по одной монете")
+
+    bot_dicts = [{"id": b.id, "name": b.name, "exchange": b.exchange, "side": b.side,
+                  "entry_signal": (b.config or {}).get("entry_signal")} for b in bots]
+    tf = timeframe or default_timeframe(bot_dicts)
+    if tf not in CHART_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail=f"timeframe: один из {sorted(CHART_TIMEFRAMES)}")
+    to_ms = _ms(until) or int(time.time() * 1000)
+    from_ms = to_ms - hours * 3_600_000
+    chart = await build_chart(BybitMarketDataAdapter(), sym, tf, from_ms, to_ms, bot_dicts)
+    if not chart["candles"]:
+        raise HTTPException(status_code=404, detail=f"Нет свечей Bybit для {sym}")
+    since = datetime.fromtimestamp(chart["from"], tz=timezone.utc)
+    till = datetime.fromtimestamp(to_ms / 1000, tz=timezone.utc)
+
+    ids = [b.id for b in bots]
+    orders, exits, open_positions = [], [], []
+    if ids:
+        o_time = func.coalesce(Order.filled_at, Order.created_at)
+        oq = select(Order).where(Order.bot_id.in_(ids), o_time >= since, o_time <= till,
+                                 Order.status.notin_(("REJECTED", "CANCELLED")))
+        for o in (await db.execute(oq.order_by(Order.id))).scalars():
+            ts = (o.filled_at or o.created_at).timestamp()
+            orders.append({"bot_id": o.bot_id, "position_id": o.position_id, "time": int(ts),
+                           "price": o.price, "size": o.size, "side": o.side, "order_number": o.order_number,
+                           "status": o.status})
+        tq = select(Trade).where(Trade.bot_id.in_(ids), Trade.closed_at >= since, Trade.closed_at <= till)
+        for t in (await db.execute(tq.order_by(Trade.closed_at))).scalars():
+            exits.append({"bot_id": t.bot_id, "position_id": t.position_id, "time": int(t.closed_at.timestamp()),
+                          "price": t.exit_price, "reason": t.exit_reason, "pnl": t.pnl, "pnl_percent": t.pnl_percent,
+                          "fees": t.fees, "average_price": t.average_price, "total_orders": t.total_orders,
+                          "opened_at": int(t.opened_at.timestamp()) if t.opened_at else None})
+        pq = select(Position).where(Position.bot_id.in_(ids), Position.is_open == True)  # noqa: E712
+        for p in (await db.execute(pq)).scalars():
+            live = await get_position_state(str(p.bot_id)) or {}
+            open_positions.append({"bot_id": p.bot_id, "position_id": p.id,
+                                   "average_price": live.get("average_price", p.average_price),
+                                   "current_sl": live.get("current_sl", p.current_sl),
+                                   "total_size": live.get("total_size", p.total_size),
+                                   "opened_at": int(p.opened_at.timestamp()) if p.opened_at else None})
+    chart.update(orders=orders, exits=exits, open_positions=open_positions)
+    return chart
 
 
 @router.get("/position-levels/{bot_id}")

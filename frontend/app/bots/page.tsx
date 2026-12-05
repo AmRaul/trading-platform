@@ -4,7 +4,8 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { botsApi, tradingApi, accountsApi } from '@/lib/api';
 import Navbar from '@/components/Navbar';
-import { Plus, Play, Square, Trash2, Settings, Clock, X, Activity } from 'lucide-react';
+import { Plus, Play, Square, Trash2, Settings, Clock, X, Activity, LineChart } from 'lucide-react';
+import Link from 'next/link';
 import { usePriceStore, usePositionStore } from '@/lib/store';
 import { wsClient } from '@/lib/websocket';
 import type {
@@ -382,9 +383,16 @@ export default function BotsPage() {
                     Закрыть
                   </button>
                 )}
+                <Link
+                  href={`/chart?bot=${bot.id}`}
+                  className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded ml-1"
+                  title="График: индикаторы, сигналы и ордера бота"
+                >
+                  <LineChart size={13} />
+                </Link>
                 <button
                   onClick={() => setEditBot(bot)}
-                  className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded ml-1"
+                  className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded"
                   title={bot.state !== 'IDLE' ? 'Изменения применятся со следующей сделки' : 'Настройки'}
                 >
                   <Settings size={13} />

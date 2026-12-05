@@ -1,6 +1,6 @@
 import axios, { InternalAxiosRequestConfig } from 'axios';
 import { getAccessToken, goToLogin, refreshAccessToken } from './auth';
-import type { Bot, BotPayload } from './types';
+import type { Bot, BotPayload, BotsChart } from './types';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 const SIGNALS_URL = process.env.NEXT_PUBLIC_SIGNALS_URL || 'http://localhost:8020';
@@ -99,6 +99,12 @@ export const botsApi = {
   update: (id: number, data: Partial<BotPayload>) => api.patch<Bot>(`/api/bots/${id}`, data),
 
   delete: (id: number) => api.delete(`/api/bots/${id}`),
+};
+
+// График ботов по монете: свечи, индикаторы и сигналы ботов, их ордера и выходы
+export const chartApi = {
+  get: (params: { symbol?: string; bot_ids?: string; timeframe?: string; hours?: number }) =>
+    api.get<BotsChart>('/api/analytics/chart', { params }),
 };
 
 // Trading API

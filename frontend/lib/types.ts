@@ -171,3 +171,33 @@ export function apiErrorText(error: unknown, fallback = 'Ошибка запро
   if (Array.isArray(detail)) return detail.map((e: { msg?: string }) => e.msg ?? '').join(', ');
   return typeof detail === 'string' ? detail : fallback;
 }
+
+
+// ---------- График ботов (/api/analytics/chart). Время — секунды UTC.
+export interface ChartCandle { time: number; open: number; high: number; low: number; close: number; volume: number }
+export interface ChartLine { id: string; name: string; style: 'line' | 'step'; points: { time: number; value: number }[] }
+export interface ChartSignal { time: number; price: number; kind: 'entry' | 'exit'; reason: string }
+export interface ChartBot {
+  id: number; name: string; exchange: string; side: string;
+  signal: Record<string, unknown> | null;
+  overlay: { lines: ChartLine[]; signals: ChartSignal[] } | null;
+  overlay_note: string | null;
+}
+export interface ChartOrder {
+  bot_id: number; position_id: number; time: number; price: number; size: number;
+  side: string; order_number: number; status: string;
+}
+export interface ChartExit {
+  bot_id: number; position_id: number; time: number; price: number; reason: string;
+  pnl: number; pnl_percent: number; fees: number | null; average_price: number;
+  total_orders: number; opened_at: number | null;
+}
+export interface ChartOpenPosition {
+  bot_id: number; position_id: number; average_price: number | null; current_sl: number | null;
+  total_size: number | null; opened_at: number | null;
+}
+export interface BotsChart {
+  symbol: string; timeframe: string; from: number; to: number;
+  candles: ChartCandle[]; bots: ChartBot[];
+  orders: ChartOrder[]; exits: ChartExit[]; open_positions: ChartOpenPosition[];
+}
