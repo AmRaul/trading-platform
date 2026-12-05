@@ -188,6 +188,12 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
             axisLabelVisible: true, title: `${botName(p.bot_id)} стоп`,
           }));
         }
+        for (const o of p.planned_orders ?? []) {
+          priceLines.push(candles.createPriceLine({
+            price: o.price, color: botColor(p.bot_id), lineStyle: lc.LineStyle.Dotted, lineWidth: 1,
+            axisLabelVisible: true, title: `#${o.number} $${o.size_usdt}`,
+          }));
+        }
       }
 
       chart.subscribeCrosshairMove(param => {

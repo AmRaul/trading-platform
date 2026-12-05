@@ -171,6 +171,7 @@ function ChartPage() {
               <span>▲▼ #N ордер бота по цене исполнения</span>
               <span>■ выход сделки</span>
               <span>- - средняя и стоп открытой позиции</span>
+              <span>··· #N где сработает следующий ордер (добор или страховочный) и его сумма</span>
             </div>
 
             <div className="bg-gray-800 border border-gray-700 rounded p-3 text-sm min-h-[64px]">
