@@ -18,7 +18,13 @@ class WebSocketPublisherAdapter:
 
     async def publish(self, event_type: str, data: dict) -> None:
         try:
-            await _get_manager().broadcast_event(event_type, data)
+            from app.core.role import is_trader_only
+            if is_trader_only():
+                # браузеры подключены к API, а не к trader — событие идёт через Redis (EventRelay)
+                from app.services.trader_status import publish_event
+                await publish_event(event_type, data)
+            else:
+                await _get_manager().broadcast_event(event_type, data)
         except Exception as e:
             logger.error(f"Error publishing event {event_type}: {e}")
         try:

@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     # Лимит ботов на пользователя (админ без лимита)
     MAX_BOTS_PER_USER: int = 20
 
+    # Роль процесса (TODO: этап 3 — два контейнера):
+    #   all    — всё в одном процессе, как раньше;
+    #   trader — движки ботов, тики, планировщик сигналов, сторожа, Telegram-бот (ровно один);
+    #   api    — REST и WebSocket браузера; статус и события trader читает из Redis
+    ROLE: str = "all"
+
     # CORS
     BACKEND_CORS_ORIGINS: list = ["http://localhost:3000"]
 

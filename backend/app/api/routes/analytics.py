@@ -92,8 +92,8 @@ async def bots_health(
 
 async def build_bots_health(db: AsyncSession, user_id: int) -> Dict[str, Any]:
     """bots-health пользователя — для API и для личных алертов (services/user_alerts.py)."""
-    from app.services.signal_scheduler import signal_scheduler
-    from app.services.websocket import price_stream_manager
+    from app.services.trader_status import current_status
+    st = await current_status()
 
     bots = (await db.execute(
         select(Bot).where(Bot.user_id == user_id).order_by(Bot.id))).scalars().all()
@@ -103,7 +103,6 @@ async def build_bots_health(db: AsyncSession, user_id: int) -> Dict[str, Any]:
             Position.bot_id.in_([b.id for b in bots]), Position.is_open == True)))).scalars().all())  # noqa: E712
 
     from app.models.cryptorg_account import CryptorgAccount
-    from app.services import exchange_issues
     # аккаунты Cryptorg, у которых есть ключ Bybit для сверки — остальные боты работают вслепую
     seeing = set((await db.execute(select(CryptorgAccount.id).where(and_(
         CryptorgAccount.user_id == user_id,
@@ -113,17 +112,20 @@ async def build_bots_health(db: AsyncSession, user_id: int) -> Dict[str, Any]:
     rows = []
     for b in bots:
         # Проверка сигнала нужна только ждущему сигнал боту; у остальных она старая и сбивает с толку
-        last = signal_scheduler.last_result.get(b.id) if b.state == "SIGNAL" else None
-        tick = price_stream_manager.last_tick_ms.get(b.symbol)
+        last = st.signal_last_result.get(b.id) if b.state == "SIGNAL" else None
+        tick = st.last_tick_ms.get(b.symbol)
         health = assess_bot(
             state=b.state, config=b.config or {}, has_open_position=b.id in open_ids,
-            registered_for_prices=b.id in price_stream_manager.registered_bots,
-            scheduler_running=signal_scheduler.running, scheduler_started_ms=signal_scheduler.started_ms,
+            registered_for_prices=b.id in st.registered_bots,
+            scheduler_running=st.scheduler_running, scheduler_started_ms=st.scheduler_started_ms,
             last_check=last, now_ms=now_ms, last_tick_ms=tick,
-            fallback_tick_ms=price_stream_manager.fallback_tick_ms.get(b.symbol),
+            fallback_tick_ms=st.fallback_tick_ms.get(b.symbol),
         )
+        if not st.alive and b.state in ("SIGNAL", "WAITING", "PYRAMIDING", "STRADDLE"):
+            health = {**health, "status": "problem",
+                      "issues": ["trader не отвечает — бота никто не ведёт", *health.get("issues", [])]}
         # проблемы исполнения: биржа не подтвердила ордер, позиция-сирота (services/exchange_issues)
-        exec_issues = exchange_issues.issues_for(b.id)
+        exec_issues = st.exchange_issues.get(b.id, [])
         if exec_issues:
             health = {**health, "status": "problem", "issues": [*health.get("issues", []), *exec_issues]}
         if b.exchange == "cryptorg" and b.account_id not in seeing:
@@ -137,7 +139,8 @@ async def build_bots_health(db: AsyncSession, user_id: int) -> Dict[str, Any]:
             **health,
         })
     return {
-        "scheduler_running": signal_scheduler.running,
+        "scheduler_running": st.scheduler_running,
+        "trader_alive": st.alive,
         "problems": sum(r["status"] == "problem" for r in rows),
         "bots": rows,
     }

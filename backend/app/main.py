@@ -33,29 +33,38 @@ async def lifespan(app: FastAPI):
     await init_redis()
     logger.info("Redis initialized")
 
+    from app.core.role import role, runs_trader, is_api_only
+    from app.services.trader_status import status_publisher, event_relay
     from app.services.websocket import price_stream_manager
-    await price_stream_manager.restore_active_strategies()
-    logger.info("Active strategies restored")
-
     from app.services.signal_scheduler import signal_scheduler
-    signal_scheduler.start()
-
     from app.services.exchange_watch import exchange_watch
-    exchange_watch.start()
-
-    # личный Telegram: привязка чатов (/start <код>) и алерты пользователям по их ботам
     from app.services.telegram_bot import telegram_bot
     from app.services.user_alerts import user_alerts
-    telegram_bot.start()
-    user_alerts.start()
+    logger.info(f"Role: {role()}")
+
+    if runs_trader():
+        await price_stream_manager.restore_active_strategies()
+        logger.info("Active strategies restored")
+        signal_scheduler.start()
+        exchange_watch.start()
+        # личный Telegram: привязка чатов (/start <код>) и алерты пользователям по их ботам —
+        # в одном экземпляре (getUpdates двух процессов конфликтует)
+        telegram_bot.start()
+        user_alerts.start()
+        status_publisher.start()
+    if is_api_only():
+        event_relay.start()
 
     yield
 
     clock_task.cancel()
-    await user_alerts.stop()
-    await telegram_bot.stop()
-    await exchange_watch.stop()
-    await signal_scheduler.stop()
+    await event_relay.stop()
+    await status_publisher.stop()
+    if runs_trader():
+        await user_alerts.stop()
+        await telegram_bot.stop()
+        await exchange_watch.stop()
+        await signal_scheduler.stop()
     await price_stream_manager.stop()
     logger.info("Shutting down...")
     await close_redis()
@@ -109,8 +118,7 @@ async def health():
     from app.application.monitoring.system_health import system_health
     from app.core.database import engine
     from app.core.redis import get_redis
-    from app.services.signal_scheduler import signal_scheduler
-    from app.services.websocket import price_stream_manager
+    from app.services.trader_status import current_status
 
     async def db_check():
         async with engine.connect() as conn:
@@ -119,10 +127,12 @@ async def health():
     async def redis_check():
         await (await get_redis()).ping()
 
+    st = await current_status()
     healthy, checks = await system_health(
         db_check=db_check, redis_check=redis_check,
-        scheduler_running=signal_scheduler.running,
-        price_listener_alive=price_stream_manager.listener_alive,
+        scheduler_running=st.scheduler_running,
+        price_listener_alive=st.listener_alive,
+        trader_alive=st.alive,
     )
     return JSONResponse(status_code=200 if healthy else 503,
                         content={"status": "healthy" if healthy else "unhealthy", "checks": checks})

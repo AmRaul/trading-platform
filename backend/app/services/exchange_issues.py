@@ -33,6 +33,16 @@ def issues_for(bot_id: int) -> List[str]:
     return [text for text, expires in (_issues.get(bot_id) or {}).values() if expires > now]
 
 
+def all_issues() -> Dict[int, List[str]]:
+    """Все текущие проблемы — для статуса trader в Redis."""
+    out = {}
+    for bot_id in list(_issues):
+        texts = issues_for(bot_id)
+        if texts:
+            out[bot_id] = texts
+    return out
+
+
 def reset() -> None:
     """Для тестов."""
     _issues.clear()
