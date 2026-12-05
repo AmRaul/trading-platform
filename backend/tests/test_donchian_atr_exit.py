@@ -112,3 +112,72 @@ async def test_signal_entry_refuses_without_atr():
     assert result["success"] is False and "ATR" in result["error"]
     executor.open_position.assert_not_called()
     assert engine.current_state == BotState.SIGNAL
+
+
+def _atr_cfg(**over):
+    cfg = {"bot_type": "pyramiding", "order_count": 1, "entry_size_usdt": 3000.0, "step_percent": 1.0,
+           "leverage": 2, "pyramiding_multiplier": 1.0, "sl_initial": None, "sl_breakeven_on_order2": False,
+           "use_trailing": False, "tp_percent": 100.0, "cycle": True, "entry_signal": SIG}
+    cfg.update(over)
+    return cfg
+
+
+def _db():
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.flush = AsyncMock()
+    db.commit = AsyncMock()
+    db.rollback = AsyncMock()
+    return db
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side,sl,price", [("SHORT", 106.0, 97.0), ("LONG", 94.0, 103.0)])
+async def test_tick_keeps_atr_stop(monkeypatch, side, sl, price):
+    """Стоп от ATR задан на входе, калькулятор отдаёт «стопа нет» (0): тик не должен его стереть.
+    Для SHORT сравнение «0 ниже стопа — лучше» раньше обнуляло стоп на первом тике."""
+    from app.application.trading import handle_price_update as hpu
+    from app.domain.trading.entities import OrderInfo
+    from app.domain.trading.position_calculator import PositionCalculator
+    monkeypatch.setattr(hpu, "set_position_state", AsyncMock())
+    calc = PositionCalculator(_atr_cfg())
+    calc.add_order(OrderInfo(1, 100.0, 1000.0))
+    bot = make_mock_bot(config=_atr_cfg(), side=side)
+    pos = MagicMock(average_price=100.0, total_size=1000.0, current_sl=sl, trailing_enabled=False, order_count=1)
+    pub = MagicMock(publish=AsyncMock())
+    await hpu.HandlePriceUpdateUseCase(pub).execute(bot, pos, calc, price)
+    assert pos.current_sl == pytest.approx(sl)
+
+
+@pytest.mark.asyncio
+async def test_manual_and_limit_entry_refused_for_atr_bot():
+    bot = make_mock_bot(config=_atr_cfg(), state="IDLE")
+    engine, executor, _, _ = _make_engine(bot, None, _db())
+    r = await engine.manual_entry()
+    assert r["success"] is False and "ATR" in r["error"]
+    executor.open_position.assert_not_called()
+    r = await engine.set_limit_entry.__wrapped__(engine, ENTRY_PRICE * 0.99) \
+        if hasattr(engine.set_limit_entry, "__wrapped__") else await engine.set_limit_entry(ENTRY_PRICE * 0.99)
+    assert r["success"] is False and "ATR" in r["error"]
+
+
+@pytest.mark.asyncio
+async def test_manual_entry_without_atr_stop_unchanged():
+    bot = make_mock_bot(config=_atr_cfg(entry_signal=dict(SIG, atr_stop_mult=None), sl_initial=2.0), state="IDLE")
+    engine, executor, _, _ = _make_engine(bot, None, _db())
+    r = await engine.manual_entry()
+    assert r["success"] is True, r
+    executor.open_position.assert_called_once()
+
+
+def test_exchange_stop_kept_from_entry_price():
+    """Выключение трейлинга у позиции со стопом от ATR: пресет стопа не даёт (None) — на биржу уходит
+    текущий стоп позиции в % от средней, а не None (None на Cryptorg = стоп выключен)."""
+    from app.domain.trading.entities import OrderInfo
+    from app.domain.trading.position_calculator import PositionCalculator
+    calc = PositionCalculator(_atr_cfg())
+    calc.add_order(OrderInfo(1, 100.0, 1000.0))
+    assert calc.exchange_sl_percent("LONG") is None
+    assert PositionCalculator.sl_percent_from_price("LONG", 100.0, 94.0) == pytest.approx(6.0)
+    assert PositionCalculator.sl_percent_from_price("SHORT", 100.0, 106.0) == pytest.approx(6.0)
+    assert PositionCalculator.sl_percent_from_price("LONG", 100.0, 0.0) is None

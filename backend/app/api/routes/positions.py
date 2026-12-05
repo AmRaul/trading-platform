@@ -178,6 +178,10 @@ async def set_position_trailing(
             new_sl = position.current_sl
 
         sl_pct = calculator.exchange_sl_percent(bot.side)
+        if sl_pct is None:
+            # пресет стопа не даёт (стоп от ATR на входе) — держим на бирже текущий стоп позиции,
+            # иначе update_stop_and_tp(sl_percent=None) выключил бы стоп на Cryptorg
+            sl_pct = PositionCalculator.sl_percent_from_price(bot.side, position.average_price, new_sl)
         # Mirror add_pyramiding_order.py: TP only goes live on the exchange
         # once the last pyramiding order has filled — passing tp_percent=None
         # unconditionally here would wrongly clear an already-active TP.

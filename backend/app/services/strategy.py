@@ -21,6 +21,13 @@ import time
 
 logger = logging.getLogger(__name__)
 
+ATR_ONLY_SIGNAL = ("у бота стоп от ATR — вход только по сигналу: при ручном или лимитном входе "
+                   "стоп и объём не посчитать, сделка открылась бы без стопа")
+
+
+def _has_atr_stop(config) -> bool:
+    return bool(((config or {}).get("entry_signal") or {}).get("atr_stop_mult"))
+
 
 # Как часто сверять открытую позицию с биржей (get_open_position_size)
 RECONCILE_INTERVAL_SEC = 60
@@ -180,6 +187,8 @@ class StrategyEngine:
             return await self.straddle.launch()
         if self.current_state != BotState.IDLE:
             return {"success": False, "error": "Bot not in IDLE state"}
+        if sl_percent is None and _has_atr_stop(self.bot.config):
+            return {"success": False, "error": ATR_ONLY_SIGNAL}
         try:
             result = await self._open_uc.execute(self.bot, self.calculator, self.db,
                                                  size_usdt=size_usdt, sl_percent=sl_percent)
@@ -201,6 +210,8 @@ class StrategyEngine:
             return {"success": False, "error": "Straddle запускается только вручную"}
         if self.current_state != BotState.IDLE:
             return {"success": False, "error": "Bot not in IDLE state"}
+        if _has_atr_stop(self.bot.config):
+            return {"success": False, "error": ATR_ONLY_SIGNAL}
         try:
             self.bot.limit_entry_price = limit_price
             self.bot.state = BotState.WAITING
