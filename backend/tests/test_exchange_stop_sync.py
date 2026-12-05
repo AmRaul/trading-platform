@@ -53,6 +53,7 @@ def _bybit(step="0.1", min_qty="0.1", tick="0.01"):
     a = BybitExecutorAdapter.__new__(BybitExecutorAdapter)
     a._testnet = True
     a._client = MagicMock()
+    a._client.set_leverage.return_value = {"retCode": 0}
     a._client.get_instruments_info.return_value = {"retCode": 0, "result": {"list": [
         {"lotSizeFilter": {"qtyStep": step, "minOrderQty": min_qty}, "priceFilter": {"tickSize": tick}}]}}
     BybitExecutorAdapter._instruments.clear()
