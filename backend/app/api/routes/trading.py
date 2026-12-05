@@ -4,21 +4,22 @@ from pydantic import BaseModel
 from app.core.database import get_db
 from sqlalchemy import select
 from app.models import User, Bot
-from app.services.strategy import StrategyEngine
+from app.services import trader_commands
 from app.api.deps import get_current_user
 
 router = APIRouter()
 
 
-async def _owned_engine(bot_id: int, db: AsyncSession, user: User) -> StrategyEngine:
-    """StrategyEngine только для бота текущего пользователя — чужой бот выглядит
-    как несуществующий (404), чтобы не раскрывать, какие id заняты."""
+async def _run(bot_id: int, db: AsyncSession, user: User, cmd: str, args: dict = None) -> dict:
+    """Команда боту текущего пользователя — через trader (services/trader_commands).
+    Чужой бот выглядит как несуществующий (404), чтобы не раскрывать, какие id заняты."""
     result = await db.execute(select(Bot.id).where(Bot.id == bot_id, Bot.user_id == user.id))
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Bot not found")
-    engine = StrategyEngine(bot_id, db)
-    await engine.initialize()
-    return engine
+    res = await trader_commands.send(cmd, bot_id, args or {})
+    if not res.get("success"):
+        raise HTTPException(status_code=504 if res.get("timeout") else 400, detail=res.get("error"))
+    return res
 
 
 class ManualEntryRequest(BaseModel):
@@ -49,11 +50,7 @@ async def manual_entry(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    engine = await _owned_engine(request.bot_id, db, current_user)
-    result = await engine.manual_entry(request.account_balance)
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result.get("error"))
-    return result
+    return await _run(request.bot_id, db, current_user, "entry", {"account_balance": request.account_balance})
 
 
 @router.post("/entry/limit")
@@ -62,11 +59,7 @@ async def limit_entry(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    engine = await _owned_engine(request.bot_id, db, current_user)
-    result = await engine.set_limit_entry(request.limit_price)
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result.get("error"))
-    return result
+    return await _run(request.bot_id, db, current_user, "limit_entry", {"limit_price": request.limit_price})
 
 
 @router.post("/entry/signal")
@@ -76,11 +69,7 @@ async def signal_entry(
     current_user: User = Depends(get_current_user)
 ):
     """Переводит бота в ожидание сигнала входа (config.entry_signal)."""
-    engine = await _owned_engine(request.bot_id, db, current_user)
-    result = await engine.arm_signal_entry()
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result.get("error"))
-    return result
+    return await _run(request.bot_id, db, current_user, "signal_entry")
 
 
 @router.post("/entry/cancel")
@@ -89,11 +78,7 @@ async def cancel_limit_entry(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    engine = await _owned_engine(request.bot_id, db, current_user)
-    result = await engine.cancel_limit_entry()
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result.get("error"))
-    return result
+    return await _run(request.bot_id, db, current_user, "cancel_entry")
 
 
 @router.post("/close")
@@ -102,8 +87,4 @@ async def manual_close(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    engine = await _owned_engine(request.bot_id, db, current_user)
-    result = await engine.manual_close()
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result.get("error"))
-    return result
+    return await _run(request.bot_id, db, current_user, "close")

@@ -108,10 +108,9 @@ async def set_position_managed(
     # session per DB operation, without reloading), so a plain DB commit here
     # won't be seen by the engine. Single-threaded asyncio event loop, so this
     # is race-free.
-    from app.services.websocket import price_stream_manager
-    engine = price_stream_manager.strategy_engines.get(position.bot_id)
-    if engine and engine.position and engine.position.id == position.id:
-        engine.position.is_bot_managed = data.is_bot_managed
+    from app.services import trader_commands
+    await trader_commands.send("position_flags", position.bot_id, {
+        "position_id": position.id, "is_bot_managed": data.is_bot_managed}, wait=False)
 
     return position
 
@@ -213,10 +212,9 @@ async def set_position_trailing(
     await db.commit()
     await db.refresh(position)
 
-    from app.services.websocket import price_stream_manager
-    engine = price_stream_manager.strategy_engines.get(position.bot_id)
-    if engine and engine.position and engine.position.id == position.id:
-        engine.position.trailing_enabled = data.trailing_enabled
-        engine.position.current_sl = position.current_sl
+    from app.services import trader_commands
+    await trader_commands.send("position_flags", position.bot_id, {
+        "position_id": position.id, "trailing_enabled": data.trailing_enabled,
+        "current_sl": position.current_sl}, wait=False)
 
     return position

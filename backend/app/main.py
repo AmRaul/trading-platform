@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
 
     from app.core.role import role, runs_trader, is_api_only
     from app.services.trader_status import status_publisher, event_relay
+    from app.services.trader_commands import command_consumer
     from app.services.websocket import price_stream_manager
     from app.services.signal_scheduler import signal_scheduler
     from app.services.exchange_watch import exchange_watch
@@ -52,6 +53,8 @@ async def lifespan(app: FastAPI):
         telegram_bot.start()
         user_alerts.start()
         status_publisher.start()
+    if role() == "trader":
+        command_consumer.start()  # в роли all команды выполняются сразу, без Redis
     if is_api_only():
         event_relay.start()
 
@@ -60,6 +63,7 @@ async def lifespan(app: FastAPI):
     clock_task.cancel()
     await event_relay.stop()
     await status_publisher.stop()
+    await command_consumer.stop()
     if runs_trader():
         await user_alerts.stop()
         await telegram_bot.stop()
