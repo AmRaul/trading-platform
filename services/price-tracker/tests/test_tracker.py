@@ -185,3 +185,22 @@ async def test_watchdog_quiet_while_messages_flow(fake_ws, monkeypatch):
         await asyncio.sleep(0.01)
     assert len(fake_ws.instances) == 1
     await s.close()
+
+
+@pytest.mark.asyncio
+async def test_watchdog_reconnects_when_one_symbol_goes_silent(fake_ws, monkeypatch):
+    """SOL тикает, LINK замолчал (подписка отвалилась только у него) — сокет пересоздаётся
+    со всеми монетами, но не чаще SYMBOL_RECONNECT_EVERY."""
+    monkeypatch.setattr(bs.BybitPriceStream, "WATCHDOG_INTERVAL", 0.01)
+    monkeypatch.setattr(bs.BybitPriceStream, "STALE_AFTER", 10)
+    monkeypatch.setattr(bs.BybitPriceStream, "SYMBOL_STALE_AFTER", 0.03)
+    monkeypatch.setattr(bs.BybitPriceStream, "SYMBOL_RECONNECT_EVERY", 10)
+    s, got = bs.BybitPriceStream(), []
+    await collect(s, "SOLUSDT", got)
+    await collect(s, "LINKUSDT", got)
+    for _ in range(15):
+        fake_ws.instances[-1].topics["SOLUSDT"]({"data": {"lastPrice": "1"}})
+        await asyncio.sleep(0.01)
+    assert len(fake_ws.instances) == 2  # один реконнект, без повторов каждые 30 мс
+    assert set(fake_ws.instances[-1].topics) == {"SOLUSDT", "LINKUSDT"}
+    await s.close()

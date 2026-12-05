@@ -13,6 +13,10 @@ logger = logging.getLogger(__name__)
 
 RECONNECT_MIN_DELAY = 1
 RECONNECT_MAX_DELAY = 30
+# Резерв цены: по монете нет тиков из потока дольше STALE_TICK_SEC — движки получают цену
+# из REST Bybit раз в FALLBACK_POLL_SEC, пока поток не оживёт
+STALE_TICK_SEC = 10
+FALLBACK_POLL_SEC = 2
 # Отправка одному браузеру дольше этого — вкладка зависла или сеть умерла: отключаем,
 # иначе одна такая вкладка тормозит рассылку всем (и раньше — раздачу цен ботам)
 SEND_TIMEOUT_SEC = 2.0
@@ -167,6 +171,12 @@ class PriceStreamManager:
         self.registered_bots: Set[int] = set()
         # symbol -> время последнего тика из Redis, мс — для bots-health («идут ли цены»)
         self.last_tick_ms: Dict[str, int] = {}
+        # symbol -> время последней цены из резерва (REST), мс; только тики потока идут в last_tick_ms,
+        # чтобы алерт «поток цен встал» срабатывал и при работающем резерве
+        self.fallback_tick_ms: Dict[str, int] = {}
+        # symbol -> с какого момента ждём тики (регистрация бота), мс
+        self._watch_since_ms: Dict[str, int] = {}
+        self._fallback_task: asyncio.Task | None = None
         # symbol -> set of (exchange, symbol) channels being listened to
         self._listened_channels: Set[str] = set()
         self._pubsub_task: asyncio.Task | None = None
@@ -220,6 +230,55 @@ class PriceStreamManager:
             await asyncio.sleep(delay)
             delay = min(delay * 2, RECONNECT_MAX_DELAY)
 
+    def _ensure_fallback(self):
+        if self._fallback_task and not self._fallback_task.done():
+            return
+        self._fallback_task = asyncio.create_task(self._fallback_loop())
+
+    def stale_symbols(self, now_ms: int) -> Set[str]:
+        """Монеты ботов, по которым поток цен молчит дольше STALE_TICK_SEC."""
+        out = set()
+        for engine in list(self.strategy_engines.values()):
+            sym = engine.bot.symbol
+            last = max(self.last_tick_ms.get(sym, 0), self._watch_since_ms.get(sym, 0))
+            if now_ms - last > STALE_TICK_SEC * 1000:
+                out.add(sym)
+        return out
+
+    async def _fallback_loop(self):
+        """Резерв на случай, когда встал WebSocket Bybit или price-tracker: стоп, тейк и добор
+        продолжают работать по цене из REST (с задержкой до FALLBACK_POLL_SEC)."""
+        from app.adapters.bybit_market_data import BybitMarketDataAdapter
+        market = BybitMarketDataAdapter()
+        in_fallback: Set[str] = set()
+        while self.strategy_engines:
+            await asyncio.sleep(FALLBACK_POLL_SEC)
+            try:
+                stale = self.stale_symbols(int(time.time() * 1000))
+                for sym in in_fallback - stale:
+                    logger.info(f"[PriceStream] {sym}: поток цен ожил, резерв REST выключен")
+                for sym in stale - in_fallback:
+                    logger.warning(f"[PriceStream] {sym}: нет тиков {STALE_TICK_SEC}+ с — цена из REST Bybit")
+                in_fallback = stale
+                if not stale:
+                    continue
+                syms = sorted(stale)
+                tickers = await asyncio.gather(*[market.get_ticker(s) for s in syms], return_exceptions=True)
+                for sym, t in zip(syms, tickers):
+                    try:
+                        price = float(t.get("lastPrice") or 0) if isinstance(t, dict) else 0.0
+                    except (TypeError, ValueError):
+                        price = 0.0
+                    if price <= 0:
+                        continue
+                    self.fallback_tick_ms[sym] = int(time.time() * 1000)
+                    await self._update_strategies(sym, price)
+                    await manager.broadcast_price_update(sym, price)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"[PriceStream] fallback error: {e}")
+
     async def _close_pubsub(self):
         pubsub, self._pubsub = self._pubsub, None
         if pubsub:
@@ -269,6 +328,9 @@ class PriceStreamManager:
         self.workers[bot_id] = EngineWorker(bot_id, engine)
         self.registered_bots.add(bot_id)
 
+        self._watch_since_ms.setdefault(engine.bot.symbol, int(time.time() * 1000))
+        self._ensure_fallback()
+
         # Subscribe to price channel for this bot's price feed
         exchange = _price_feed(engine.bot)
         await self._subscribe_channel(exchange, engine.bot.symbol)
@@ -292,6 +354,7 @@ class PriceStreamManager:
                 for e in self.strategy_engines.values()
             )
             if not still_needed:
+                self._watch_since_ms.pop(symbol, None)
                 asyncio.create_task(
                     _notify_price_tracker("unsubscribe", exchange, symbol)
                 )
