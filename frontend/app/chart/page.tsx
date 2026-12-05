@@ -7,7 +7,7 @@ import { RefreshCw } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import { botsApi, chartApi } from '@/lib/api';
 import type { Bot } from '@/lib/types';
-import BotsChartView, { BOT_COLORS, eventsByBar, exitLabel, tfSeconds, type BarEvent } from './BotsChartView';
+import BotsChartView, { BOT_COLORS, LINE_COLORS, eventsByBar, exitLabel, tfSeconds, type BarEvent } from './BotsChartView';
 
 const TIMEFRAMES = [
   { v: '', label: 'как у бота' }, { v: '1', label: '1m' }, { v: '5', label: '5m' }, { v: '15', label: '15m' },
@@ -165,7 +165,7 @@ function ChartPage() {
             <BotsChartView data={data} botColor={colorCb} botName={nameCb} onHover={setHoverBar} focus={focus} />
 
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-400">
-              {lines.map(([id, name]) => <span key={id}>— {name}</span>)}
+              {lines.map(([id, name]) => <span key={id}><span style={{ color: LINE_COLORS[id] ?? '#9ca3af' }}>━</span> {name}</span>)}
               <span><span className="text-yellow-400">● S</span> сигнал входа бота (по закрытию бара)</span>
               <span><span className="text-yellow-400">● X</span> сигнал выхода</span>
               <span>▲▼ #N ордер бота по цене исполнения</span>
