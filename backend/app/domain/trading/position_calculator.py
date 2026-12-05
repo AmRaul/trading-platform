@@ -265,6 +265,15 @@ class PositionCalculator:
         pct = (avg - sl_price) / avg * 100 if side == "LONG" else (sl_price - avg) / avg * 100
         return round(pct, 4)
 
+    @staticmethod
+    def sl_percent_from_price(side: str, avg_price: float, sl_price: float) -> Optional[float]:
+        """Стоп для биржи в % от средней по готовой цене стопа (стоп задан на входе — от ATR).
+        Знак как у exchange_sl_percent: + — в сторону убытка. None — стопа нет."""
+        if not sl_price or not avg_price:
+            return None
+        pct = (avg_price - sl_price) / avg_price * 100 if side == "LONG" else (sl_price - avg_price) / avg_price * 100
+        return round(pct, 4)
+
     def add_order(self, order: OrderInfo):
         self.orders.append(order)
 

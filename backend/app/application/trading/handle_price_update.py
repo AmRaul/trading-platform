@@ -41,6 +41,10 @@ class HandlePriceUpdateUseCase:
             if sl_price != 0:
                 position.current_sl = sl_price
                 sl_moved = True
+        elif sl_price == 0:
+            # калькулятор не ведёт стоп (sl_initial=None, стоп задан на входе — от ATR): стоящий стоп
+            # не трогаем. Для SHORT сравнение ниже приняло бы 0 как «лучший» стоп и стёрло его.
+            pass
         elif bot.side == "LONG":
             if sl_price > position.current_sl + min_move:
                 position.current_sl = sl_price
