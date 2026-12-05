@@ -8,6 +8,7 @@
    доборы, стоп, тейк, трейлинг той же логикой, что у живого бота.
 3. compare_with_replay: вердикт match / price_drift / mismatch / manual.
 """
+import asyncio
 import time
 from typing import Dict, List, Optional
 
@@ -41,7 +42,7 @@ class ReconcilePositionUseCase:
             ttf = cfg.get("trend_timeframe", "D")
             raw_trend = await self.market.get_klines(symbol, ttf, TREND_CANDLES, end_ms=signal_close - 1)
             trend_candles = closed_candles(raw_trend, INTERVAL_MS[ttf], signal_close)
-        r = evaluate_entry(side, signal_candles, trend_candles, cfg)
+        r = await asyncio.to_thread(evaluate_entry, side, signal_candles, trend_candles, cfg)
         close = signal_candles[-1]["close"] if signal_candles else None
         return {
             "signal_candle_close_ms": signal_close,
@@ -109,8 +110,9 @@ class ReconcilePositionUseCase:
             first = live_orders[0]["price"]
             replay_cfg = {**cfg, "entry_size_usdt": filled[0].size,
                           "sl_initial": round(abs(position.current_sl / first - 1) * 100, 6)}
-        replay = replay_position(replay_cfg, bot.side, live_orders[0]["price"], entry_ms, candles,
-                                 interval_ms=REPLAY_INTERVAL_MS, trailing_enabled=position.trailing_enabled)
+        replay = await asyncio.to_thread(
+            replay_position, replay_cfg, bot.side, live_orders[0]["price"], entry_ms, candles,
+            interval_ms=REPLAY_INTERVAL_MS, trailing_enabled=position.trailing_enabled)
         cmp = compare_with_replay(live_orders, live_exit, replay)
         if live_exit is None and replay.is_open and position.current_sl and replay.current_sl:
             sl_diff = round((position.current_sl / replay.current_sl - 1) * 100, 3)
