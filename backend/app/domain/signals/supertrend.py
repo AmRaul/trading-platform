@@ -9,9 +9,8 @@ import numpy as np
 import pandas as pd
 
 
-def supertrend_direction(df: pd.DataFrame, period: int = 10, mult: float = 3.0) -> np.ndarray:
-    """Направление тренда по барам: 1 — вверх, −1 — вниз, 0 — прогрев (первые period×3 баров).
-    ATR — EMA истинного диапазона с alpha = 1/period (как ta.atr в Pine)."""
+def _supertrend(df: pd.DataFrame, period: int, mult: float):
+    """Направление и обе линии Supertrend (fu — поддержка в тренде вверх, fd — сопротивление вниз)."""
     h, l, c = df["high"].values, df["low"].values, df["close"].values
     prev_c = np.roll(c, 1)
     prev_c[0] = c[0]
@@ -31,4 +30,18 @@ def supertrend_direction(df: pd.DataFrame, period: int = 10, mult: float = 3.0) 
         else:
             trend[i] = trend[i - 1]
     trend[:period * 3] = 0
-    return trend
+    return trend, fu, fd
+
+
+def supertrend_direction(df: pd.DataFrame, period: int = 10, mult: float = 3.0) -> np.ndarray:
+    """Направление тренда по барам: 1 — вверх, −1 — вниз, 0 — прогрев (первые period×3 баров).
+    ATR — EMA истинного диапазона с alpha = 1/period (как ta.atr в Pine)."""
+    return _supertrend(df, period, mult)[0]
+
+
+def supertrend_line(df: pd.DataFrame, period: int = 10, mult: float = 3.0):
+    """(направление, линия) для графика: линия — fu в тренде вверх, fd в тренде вниз, NaN на прогреве.
+    Тот же расчёт, что в supertrend_direction."""
+    trend, fu, fd = _supertrend(df, period, mult)
+    line = np.where(trend == 1, fu, np.where(trend == -1, fd, np.nan))
+    return trend, line
