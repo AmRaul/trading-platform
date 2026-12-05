@@ -83,6 +83,22 @@ class BybitExecutorAdapter:
         tick = inst[2]
         return format(((Decimal(str(price)) / tick).to_integral_value() * tick).normalize(), "f")
 
+    async def _ensure_leverage(self, symbol: str, leverage: int) -> Optional[str]:
+        """Плечо монеты на аккаунте = плечу бота. В place_order плечо не передаётся (Bybit
+        берёт настройку монеты), а с плечом, оставленным в аккаунте (например 50x),
+        ликвидация может прийти раньше стопа бота. None — ок, строка — ошибка: не входим."""
+        lev = str(int(leverage))
+        try:
+            resp = await self._run(lambda: self._client.set_leverage(
+                category="linear", symbol=symbol, buyLeverage=lev, sellLeverage=lev))
+            code, msg = resp.get("retCode"), resp.get("retMsg")
+        except Exception as e:  # pybit бросает исключение на retCode != 0
+            code, msg = (110043 if "110043" in str(e) else None), str(e)
+        if code in (0, 110043):  # 110043 — плечо уже такое
+            return None
+        logger.error(f"[Bybit] set_leverage {symbol} {lev}x failed: {msg}")
+        return f"не удалось выставить плечо {lev}x на Bybit: {msg}"
+
     async def _run(self, fn):
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(None, fn)
@@ -156,6 +172,9 @@ class BybitExecutorAdapter:
         if qty is None:
             logger.error(f"[Bybit] open_position: {err}")
             return {"success": False, "error": err}
+        lev_err = await self._ensure_leverage(symbol, leverage)
+        if lev_err:
+            return {"success": False, "error": lev_err}
 
         order_result = await self._run(
             lambda: self._client.place_order(
@@ -164,7 +183,6 @@ class BybitExecutorAdapter:
                 side=self._side(side),
                 orderType="Market",
                 qty=qty,
-                leverage=str(leverage),
                 positionIdx=self._idx(side),
             )
         )
