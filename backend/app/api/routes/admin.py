@@ -199,7 +199,8 @@ async def get_admin_health(
     # silently drops WAITING/PYRAMIDING bots from price_stream_manager
     # (e.g. after an unwanted process reload) without touching bot.state
     # in Postgres, so the two sources of truth quietly diverge.
-    from app.services.websocket import price_stream_manager
+    from app.services.trader_status import current_status
+    registered = (await current_status()).registered_bots
 
     active_result = await db.execute(
         select(Bot, User.username)
@@ -211,7 +212,7 @@ async def get_admin_health(
     desynced_bots = [
         DesyncedBot(bot_id=bot.id, symbol=bot.symbol, state=bot.state, owner_username=username)
         for bot, username in active_rows
-        if bot.id not in price_stream_manager.registered_bots
+        if bot.id not in registered
     ]
 
     return AdminHealth(
@@ -220,7 +221,7 @@ async def get_admin_health(
         price_tracker_ok=price_tracker_ok,
         price_tracker_error=price_tracker_error,
         price_tracker_subscriptions=price_tracker_subscriptions,
-        registered_bots_count=len(price_stream_manager.registered_bots),
+        registered_bots_count=len(registered),
         db_active_bots_count=len(active_rows),
         desynced_bots=desynced_bots,
     )

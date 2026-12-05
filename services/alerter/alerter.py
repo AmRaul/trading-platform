@@ -33,7 +33,7 @@ log = logging.getLogger("alerter")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 HEALTH_NAMES = {"db": "база данных", "redis": "Redis (цены)", "scheduler": "планировщик сигналов",
-                "prices": "поток цен"}
+                "prices": "поток цен", "trader": "trader (боты никто не ведёт)"}
 
 
 def problem_key(scope: str, text: str) -> str:

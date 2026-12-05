@@ -28,7 +28,9 @@ async def system_health(
     redis_check: Callable[[], Awaitable[object]],
     scheduler_running: bool,
     price_listener_alive: bool,
+    trader_alive: bool = True,
 ) -> Tuple[bool, Dict[str, bool]]:
     db_ok, redis_ok = await asyncio.gather(_probe(db_check), _probe(redis_check))
-    checks = {"db": db_ok, "redis": redis_ok, "scheduler": scheduler_running, "prices": price_listener_alive}
+    checks = {"db": db_ok, "redis": redis_ok, "trader": trader_alive,
+              "scheduler": scheduler_running, "prices": price_listener_alive}
     return all(checks.values()), checks
