@@ -83,6 +83,10 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
   const chartRef = useRef<IChartApi | null>(null);
   const onHoverRef = useRef(onHover);
   onHoverRef.current = onHover;
+  // Масштаб, который выбрал пользователь, переживает обновление данных раз в минуту;
+  // сбрасывается только при смене монеты, ТФ или периода
+  const viewRef = useRef<{ key: string; range: { from: number; to: number } | null }>({ key: '', range: null });
+  const viewKey = `${data.symbol}|${data.timeframe}|${data.to - data.from > 0 ? Math.round((data.to - data.from) / 3600) : 0}`;
 
   useEffect(() => {
     let disposed = false;
@@ -189,14 +193,23 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
       chart.subscribeCrosshairMove(param => {
         onHoverRef.current(param.time === undefined ? null : (param.time as number));
       });
-      chart.timeScale().fitContent();
+      const saved = viewRef.current;
+      if (saved.key === viewKey && saved.range) {
+        chart.timeScale().setVisibleRange({ from: saved.range.from as UTCTimestamp, to: saved.range.to as UTCTimestamp });
+      } else {
+        chart.timeScale().fitContent();
+      }
     })();
     return () => {
       disposed = true;
+      if (chart) {  // график ещё не успел создаться — сохранённый масштаб не трогаем
+        const r = chart.timeScale().getVisibleRange();
+        viewRef.current = { key: viewKey, range: r ? { from: r.from as number, to: r.to as number } : null };
+      }
       chart?.remove();
       chartRef.current = null;
     };
-  }, [data, botColor, botName]);
+  }, [data, botColor, botName, viewKey]);
 
   // Переход к сделке из таблицы
   useEffect(() => {

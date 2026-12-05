@@ -145,3 +145,27 @@ async def test_build_chart_dedupes_overlays_and_notes():
     assert sig[-1]["timestamp"] // 1000 in {s["time"] for s in b1["overlay"]["signals"]}
     assert b3["overlay"] is None and "без сигнала" in b3["overlay_note"]
     assert b4["overlay"] is None and "60" in b4["overlay_note"]
+
+
+async def test_higher_tf_history_is_long_for_every_bot():
+    """Donchian (дневки) и Supertrend с EMA200 на дневках на одном графике: дневки грузятся один раз
+    и с запасом 1000 свечей — EMA200 второго бота не считается по короткому ряду."""
+    from app.application.monitoring.bot_chart import HIGHER_WARMUP, build_chart
+    hourly, daily = _synthetic(days=40)
+    starts = []
+
+    class M(_FakeMarket):
+        async def get_klines_range(self, symbol, interval, start_ms, end_ms):
+            if interval == "D":
+                starts.append(start_ms)
+            return await super().get_klines_range(symbol, interval, start_ms, end_ms)
+
+    don = {"type": "donchian", "timeframe": "60", "donchian_entry_days": 20}
+    st = {"type": "supertrend", "timeframe": "60", "trend_ema_period": 200, "trend_timeframe": "D"}
+    bots = [{"id": 1, "name": "d", "exchange": "paper", "side": "LONG", "entry_signal": don},
+            {"id": 2, "name": "s", "exchange": "paper", "side": "LONG", "entry_signal": st}]
+    to_ms = hourly[-1]["timestamp"]
+    from_ms = to_ms - 48 * 3_600_000
+    await build_chart(M({"60": hourly, "D": daily}), "X", "60", from_ms, to_ms, bots, now_ms=FAR_FUTURE)
+    assert len(starts) == 1
+    assert starts[0] <= from_ms - 1000 * 3_600_000 - HIGHER_WARMUP * 86_400_000

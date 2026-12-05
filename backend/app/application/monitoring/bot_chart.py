@@ -11,8 +11,9 @@ from app.domain.signals.chart_series import INTERVAL_MS, build_overlay
 from app.ports.market_data import MarketData
 
 WARMUP_BARS = 1000      # как у живого сигнала: окно 1000 свечей до первого показанного бара
-TREND_WARMUP = 1000
-DAILY_WARMUP = 250
+# Старший ТФ (тренд или дневки Donchian) — всегда с запасом 1000 свечей, как у живого сигнала.
+# Одна глубина на все боты графика: иначе кэш по ТФ отдал бы короткий ряд боту, которому нужен длинный.
+HIGHER_WARMUP = 1000
 MAX_BARS = 6000         # показанное окно; больше — режем начало (≤ 7 страниц Bybit на сигнальный ТФ)
 
 
@@ -45,10 +46,10 @@ async def build_chart(market: MarketData, symbol: str, timeframe: str, from_ms: 
 
     trend_cache: Dict[str, List[Dict]] = {}
 
-    async def series(tf: str, warm: int) -> List[Dict]:
+    async def series(tf: str) -> List[Dict]:
         if tf not in trend_cache:
             t_iv = INTERVAL_MS[tf]
-            trend_cache[tf] = await market.get_klines_range(symbol, tf, start - warm * t_iv, to_ms)
+            trend_cache[tf] = await market.get_klines_range(symbol, tf, start - HIGHER_WARMUP * t_iv, to_ms)
         return trend_cache[tf]
 
     overlays: Dict[tuple, Dict] = {}
@@ -62,9 +63,9 @@ async def build_chart(market: MarketData, symbol: str, timeframe: str, from_ms: 
                 cfg = b["entry_signal"]
                 trend = daily = None
                 if cfg.get("type") == "donchian":
-                    daily = await series("D", DAILY_WARMUP)
+                    daily = await series("D")
                 elif cfg.get("trend_ema_period"):
-                    trend = await series(cfg.get("trend_timeframe", "D"), TREND_WARMUP)
+                    trend = await series(cfg.get("trend_timeframe", "D"))
                 ov = build_overlay(b["side"], cfg, candles, trend, daily, now_ms)
                 overlays[key] = {
                     "lines": [dict(l, points=[{"time": _sec(p["time"]), "value": p["value"]}

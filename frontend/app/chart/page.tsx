@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
@@ -50,18 +50,22 @@ function ChartPage() {
   const symbols = useMemo(() => Array.from(new Set(bots.map((b: Bot) => b.symbol))).sort(), [bots]);
   const symbolBots = useMemo(() => bots.filter((b: Bot) => b.symbol === symbol), [bots, symbol]);
 
-  // по умолчанию — все боты монеты (если не пришли с конкретным ботом)
+  // по умолчанию — все боты монеты (если не пришли с конкретным ботом); один раз на монету,
+  // чтобы снятые вручную галочки не возвращались
+  const defaultedFor = useRef<string>('');
   useEffect(() => {
-    if (symbol && !selected.length && symbolBots.length && !botParam) setSelected(symbolBots.map((b: Bot) => b.id));
+    if (!symbol || !symbolBots.length || defaultedFor.current === symbol) return;
+    defaultedFor.current = symbol;
+    if (!selected.length && !botParam) setSelected(symbolBots.map((b: Bot) => b.id));
   }, [symbol, symbolBots, selected.length, botParam]);
 
   const ids = selected.filter(id => symbolBots.some((b: Bot) => b.id === id));
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ['bots-chart', symbol, ids.join(','), timeframe, hours],
     queryFn: async () => (await chartApi.get({
-      symbol, bot_ids: ids.length ? ids.join(',') : undefined, timeframe: timeframe || undefined, hours,
+      bot_ids: ids.join(','), timeframe: timeframe || undefined, hours,
     })).data,
-    enabled: !!symbol,
+    enabled: ids.length > 0,
     refetchInterval: autoRefresh ? 60_000 : false,
     refetchOnWindowFocus: false,
   });
@@ -153,6 +157,7 @@ function ChartPage() {
         )}
 
         {!symbol && <p className="text-gray-400">Выберите монету или откройте график из карточки бота.</p>}
+        {symbol && symbolBots.length > 0 && ids.length === 0 && <p className="text-gray-400">Отметьте хотя бы одного бота.</p>}
         {errText && <p className="text-red-400 text-sm">{errText}</p>}
 
         {data && (
