@@ -9,9 +9,9 @@ import type { BotsChart } from '@/lib/types';
 /** Цвет бота по его порядку на графике */
 export const BOT_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#fb7185', '#facc15', '#60a5fa'];
 
-const LINE_COLORS: Record<string, string> = {
+export const LINE_COLORS: Record<string, string> = {
   st_up: '#22c55e', st_down: '#ef4444',
-  trend_ema_slow: '#e5e7eb', trend_ema_fast: '#94a3b8',
+  trend_ema_slow: '#f8fafc', trend_ema_fast: '#e879f9',  // EMA200 белая, EMA50 фуксия
   mrc_mean: '#e5e7eb', mrc_up1: '#64748b', mrc_lo1: '#64748b', mrc_up2: '#f97316', mrc_lo2: '#22d3ee',
   donchian_entry: '#22c55e', donchian_exit: '#ef4444',
 };
@@ -134,7 +134,7 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
           if (!line.points.length || line.id.startsWith('st_')) continue;
           const s = chart.addSeries(lc.LineSeries, {
             color: LINE_COLORS[line.id] ?? '#9ca3af',
-            lineWidth: 1,
+            lineWidth: line.id === 'trend_ema_slow' ? 2 : 1,
             lineType: line.style === 'step' ? lc.LineType.WithSteps : lc.LineType.Simple,
             lineStyle: line.id === 'mrc_up1' || line.id === 'mrc_lo1' ? lc.LineStyle.Dotted : lc.LineStyle.Solid,
             priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
