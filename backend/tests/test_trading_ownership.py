@@ -30,29 +30,38 @@ def _user():
 
 
 @pytest.fixture
-def engine_cls(monkeypatch):
-    engine = MagicMock()
-    engine.initialize = AsyncMock()
-    ok = AsyncMock(return_value={"success": True})
-    for name in ("manual_entry", "set_limit_entry", "arm_signal_entry", "cancel_limit_entry", "manual_close"):
-        setattr(engine, name, ok)
-    cls = MagicMock(return_value=engine)
-    monkeypatch.setattr(trading, "StrategyEngine", cls)
-    return cls
+def send(monkeypatch):
+    m = AsyncMock(return_value={"success": True})
+    monkeypatch.setattr(trading.trader_commands, "send", m)
+    return m
+
+
+EXPECTED = {"manual_entry": ("entry", {"account_balance": 0}), "limit_entry": ("limit_entry", {"limit_price": 1.0}),
+            "signal_entry": ("signal_entry", {}), "cancel_limit_entry": ("cancel_entry", {}),
+            "manual_close": ("close", {})}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route,request_body", ROUTES)
-async def test_foreign_bot_is_404_and_untouched(route, request_body, engine_cls):
+async def test_foreign_bot_is_404_and_untouched(route, request_body, send):
     with pytest.raises(HTTPException) as e:
         await route(request_body, _db(owned=False), _user())
     assert e.value.status_code == 404
-    engine_cls.assert_not_called()  # движок чужого бота даже не создаётся
+    send.assert_not_called()  # команда для чужого бота даже не уходит в trader
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route,request_body", ROUTES)
-async def test_own_bot_works(route, request_body, engine_cls):
+async def test_own_bot_sends_command(route, request_body, send):
     result = await route(request_body, _db(owned=True), _user())
     assert result == {"success": True}
-    engine_cls.assert_called_once()
+    cmd, args = EXPECTED[route.__name__]
+    send.assert_awaited_once_with(cmd, 5, args)
+
+
+@pytest.mark.asyncio
+async def test_trader_timeout_is_504(send):
+    send.return_value = {"success": False, "timeout": True, "error": "trader не ответил"}
+    with pytest.raises(HTTPException) as e:
+        await trading.manual_close(trading.ManualCloseRequest(bot_id=5), _db(owned=True), _user())
+    assert e.value.status_code == 504

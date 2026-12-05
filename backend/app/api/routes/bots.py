@@ -244,8 +244,8 @@ async def update_bot(
     if 'forward_test' in bot_data.model_fields_set:
         bot.forward_test = bot_data.forward_test or None
 
-    from app.services.telegram_notifier import notifier
-    notifier.forget(bot.id)  # имя/сетка в уведомлениях — свежие
+    from app.services import trader_commands
+    await trader_commands.send("bot_updated", bot.id, wait=False)  # имя/сетка в уведомлениях — свежие
 
     # account_id uses model_fields_set (not `is not None`) so an explicit
     # null in the request body actually detaches the account — the frontend
