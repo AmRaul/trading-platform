@@ -43,6 +43,10 @@ async def lifespan(app: FastAPI):
     from app.services.user_alerts import user_alerts
     logger.info(f"Role: {role()}")
 
+    if role() == "trader":
+        # ровно один trader: ждём аренду, пока её держит прежний (services/trader_lock)
+        from app.services.trader_lock import trader_lock
+        await trader_lock.acquire()
     if runs_trader():
         await price_stream_manager.restore_active_strategies()
         logger.info("Active strategies restored")
@@ -70,6 +74,9 @@ async def lifespan(app: FastAPI):
         await exchange_watch.stop()
         await signal_scheduler.stop()
     await price_stream_manager.stop()
+    if role() == "trader":
+        from app.services.trader_lock import trader_lock
+        await trader_lock.release()
     logger.info("Shutting down...")
     await close_redis()
 
