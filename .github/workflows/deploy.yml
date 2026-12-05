@@ -5,6 +5,9 @@ name: CI/CD
 #   push to main    -> tests + build & push all images to GHCR + deploy to the VPS
 #   manual dispatch -> same as push (redeploy)
 #
+# trader (боты) перезапускается, только если с его текущего образа менялась торговая часть
+# бэкенда (всё в backend/, кроме API-роутов, тестов и документации) или по restart_trader.
+#
 # Server one-time setup: deploy/bootstrap.sh. Secrets/vars: deploy/README.md.
 
 on:
@@ -13,6 +16,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      restart_trader:
+        description: "Перезапустить trader (ботов), даже если торговая часть не менялась"
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -218,6 +226,40 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # сравнить с коммитом, на котором сейчас trader
+
+      - name: Decide whether to restart the trader
+        id: trader
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          FORCE: ${{ github.event.inputs.restart_trader || 'false' }}
+        run: |
+          set -euo pipefail
+          prefix="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')-execution"
+          new="${prefix}:sha-${GITHUB_SHA}"
+          install -m 600 /dev/null ~/deploy_key && printf '%s\n' "$SSH_KEY" > ~/deploy_key
+          cur=$(ssh -i ~/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+                "$SSH_USER@$SSH_HOST" "grep -s '^TRADER_IMAGE=' /opt/trading-platform/.env || true" \
+                | sed -E "s/^TRADER_IMAGE='?([^']*)'?$/\1/")
+          rm -f ~/deploy_key
+          old_sha="${cur##*:sha-}"
+          image="$new"; why="новый образ"
+          if [ "$FORCE" = "true" ]; then
+            why="перезапуск вручную"
+          elif [ -z "$cur" ] || [ "$old_sha" = "$cur" ] || ! git cat-file -e "${old_sha}^{commit}" 2>/dev/null; then
+            why="текущий образ trader неизвестен (${cur:-нет})"
+          elif git diff --quiet "$old_sha" "$GITHUB_SHA" -- backend \
+                 ':(exclude)backend/app/api/routes' ':(exclude)backend/tests' \
+                 ':(exclude)backend/integration' ':(exclude)backend/**/*.md'; then
+            image="$cur"; why="торговая часть не менялась с ${old_sha:0:7} — trader не трогаем"
+          else
+            why="торговая часть изменилась с ${old_sha:0:7}"
+          fi
+          echo "Trader: $why → $image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
 
       - name: Copy compose + configs
         uses: appleboy/scp-action@v0.1.7
@@ -252,11 +294,12 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_BACKUP_CHAT_ID: ${{ secrets.TELEGRAM_BACKUP_CHAT_ID }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          TRADER_IMAGE: ${{ steps.trader.outputs.image }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
-          envs: IMAGE_PREFIX,TAG,GHCR_USER,GHCR_TOKEN,DOMAIN,DB_USER,DB_PASSWORD,SIGNALS_DB_USER,SIGNALS_DB_PASSWORD,BACKTESTER_DB_PASSWORD,SECRET_KEY,ENCRYPTION_KEY,ADMIN_USERNAME,GRAFANA_PASSWORD,KANDLE_MCP_USERNAME,KANDLE_MCP_PASSWORD,KANDLE_MCP_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,TELEGRAM_BACKUP_CHAT_ID,BACKUP_PASSPHRASE
+          envs: IMAGE_PREFIX,TAG,GHCR_USER,GHCR_TOKEN,DOMAIN,DB_USER,DB_PASSWORD,SIGNALS_DB_USER,SIGNALS_DB_PASSWORD,BACKTESTER_DB_PASSWORD,SECRET_KEY,ENCRYPTION_KEY,ADMIN_USERNAME,GRAFANA_PASSWORD,KANDLE_MCP_USERNAME,KANDLE_MCP_PASSWORD,KANDLE_MCP_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,TELEGRAM_BACKUP_CHAT_ID,BACKUP_PASSPHRASE,TRADER_IMAGE
           script_stop: true
           script: |
             set -euo pipefail
@@ -288,6 +331,7 @@ jobs:
             BACKTESTER_CORS_ORIGINS='https://${DOMAIN}'
             GRAFANA_PASSWORD='${GRAFANA_PASSWORD}'
             BACKEND_IMAGE='${IMAGE_PREFIX}-execution:${TAG}'
+            TRADER_IMAGE='${TRADER_IMAGE}'
             FRONTEND_IMAGE='${IMAGE_PREFIX}-frontend:${TAG}'
             SIGNALS_IMAGE='${IMAGE_PREFIX}-signals:${TAG}'
             PRICE_TRACKER_IMAGE='${IMAGE_PREFIX}-price-tracker:${TAG}'
@@ -315,6 +359,7 @@ jobs:
             docker compose up -d --no-build --remove-orphans
             docker logout ghcr.io
 
+            # /health API отвечает 200, только когда жив и trader (снимок статуса в Redis)
             echo "Waiting for backend health..."
             for i in $(seq 1 30); do
               if curl -fsS http://127.0.0.1:8000/health >/dev/null; then
@@ -323,6 +368,7 @@ jobs:
               if [ "$i" = 30 ]; then
                 docker compose ps
                 docker compose logs --tail=100 backend
+                docker compose logs --tail=100 trader
                 exit 1
               fi
               sleep 4

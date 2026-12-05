@@ -51,6 +51,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    # API: REST и WebSocket браузера. Ботов не ведёт — команды и статус через Redis (trader)
+    environment:
+      - ROLE=api
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -73,6 +76,43 @@ services:
     # happened to be on the host, and any touch to those files (even an
     # unrelated one) could trigger a reload. The image already has the code
     # baked in — no mount, no --reload, uses the Dockerfile's default CMD.
+
+  # Торговля: движки ботов, тики, планировщик сигналов, сторожа, Telegram-бот. Ровно один
+  # (аренда trader:leader в Redis). Свой образ TRADER_IMAGE: деплой меняет его, только если
+  # менялась торговая часть бэкенда, — правка фронтенда или API ботов не перезапускает.
+  # Без env_file: .env переписывается каждый деплой (теги образов), и compose пересоздавал бы
+  # контейнер из-за изменившегося окружения. Здесь — только то, что нужно trader.
+  trader:
+    image: ${TRADER_IMAGE:-ghcr.io/amraul/trading-platform-execution:latest}
+    container_name: trading_trader
+    restart: unless-stopped
+    environment:
+      - ROLE=trader
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=${REDIS_URL}
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - ADMIN_USERNAME=${ADMIN_USERNAME}
+      - BYBIT_TESTNET=${BYBIT_TESTNET:-false}
+      - CRYPTORG_BASE_URL=${CRYPTORG_BASE_URL:-https://api2.cryptorg.net}
+      - PRICE_TRACKER_URL=${PRICE_TRACKER_URL:-http://price-tracker:8010}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+    # штатная остановка: движки останавливаются, аренда отпускается — новый trader стартует сразу
+    stop_grace_period: 30s
+    networks:
+      - trading_network
+    logging:
+      driver: json-file
+      options:
+        tag: "trading_trader"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
 
   frontend:
     image: ${FRONTEND_IMAGE:-trading-platform-frontend:local}

@@ -89,6 +89,31 @@ async def main():
     ok(pending["pending"] == 0, "все команды подтверждены (xack)")
     await tc.command_consumer.stop()
 
+    # --- ровно один trader
+    from app.services import trader_lock as tl
+    await r.delete(tl.KEY)
+    lost = []
+    a, b = tl.TraderLock(on_lost=lambda: lost.append("a")), tl.TraderLock(on_lost=lambda: lost.append("b"))
+    await a.acquire()
+    ok(await r.get(tl.KEY) == a.token and 0 < await r.pttl(tl.KEY) <= tl.LEASE_MS, "первый trader взял аренду с TTL")
+    ok(not await b.try_acquire(), "второй trader не получает аренду, пока она занята")
+    ok(await a.renew_once(), "держатель продлевает аренду")
+    tl.RENEW_EVERY_SEC = 0.05  # чтобы проверка потери аренды не ждала 5 с
+    waiter = asyncio.create_task(b.acquire())
+    await asyncio.sleep(0.3)
+    ok(not waiter.done(), "второй trader ждёт")
+    await a.release()
+    await asyncio.wait_for(waiter, timeout=tl.WAIT_EVERY_SEC + 3)
+    ok(await r.get(tl.KEY) == b.token, "после штатной остановки первого аренду сразу берёт второй")
+    ok(not await a.renew_once(), "старый держатель не может продлить чужую аренду")
+    # аренду забрали (например, истекла, пока процесс висел) — держатель останавливается
+    await r.set(tl.KEY, "someone-else", px=tl.LEASE_MS)
+    await asyncio.sleep(0.3)
+    ok(lost == ["b"], "держатель, у которого забрали аренду, останавливает торговлю")
+    await b.release()
+    ok(await r.get(tl.KEY) == "someone-else", "release не удаляет чужую аренду")
+    await r.delete(tl.KEY)
+
     await r.delete(tc.STREAM, ts.STATUS_KEY)
     await close_redis()
 

@@ -301,6 +301,10 @@ async def delete_bot(
     if not bot:
         raise HTTPException(status_code=404, detail="Bot not found")
 
+    # живой движок бота (если он в позиции или ждёт цену) — остановить в trader
+    from app.services import trader_commands
+    await trader_commands.send("bot_deleted", bot_id, wait=False)
+
     # Delete child records in order: orders → trades → positions → bot
     orders = await db.execute(select(Order).where(Order.bot_id == bot_id))
     for order in orders.scalars().all():

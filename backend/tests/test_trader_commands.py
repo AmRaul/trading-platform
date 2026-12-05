@@ -151,3 +151,14 @@ async def test_position_flags_updates_live_engine(monkeypatch):
     assert res == {"success": True, "applied": True}
     assert pos.trailing_enabled is False and pos.current_sl == 9.5 and pos.is_bot_managed is True
     assert (await tc._position_flags(4, {"position_id": 99, "is_bot_managed": False}))["applied"] is False
+
+
+@pytest.mark.asyncio
+async def test_bot_deleted_stops_live_engine(monkeypatch):
+    import app.services.websocket as wsmod
+    import app.services.telegram_notifier as tn
+    unreg = MagicMock()
+    monkeypatch.setattr(wsmod.price_stream_manager, "unregister_strategy", unreg)
+    monkeypatch.setattr(tn.notifier, "forget", MagicMock())
+    assert (await tc._bot_deleted(12, {}))["success"] is True
+    unreg.assert_called_once_with(12)

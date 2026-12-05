@@ -88,6 +88,15 @@ async def _bot_updated(bot_id, args):
     return {"success": True}
 
 
+async def _bot_deleted(bot_id, args):
+    """Бот удалён в API — его живой движок больше не должен получать тики и торговать."""
+    from app.services.telegram_notifier import notifier
+    from app.services.websocket import price_stream_manager
+    price_stream_manager.unregister_strategy(bot_id)
+    notifier.forget(bot_id)
+    return {"success": True}
+
+
 HANDLERS: Dict[str, Handler] = {
     "entry": _entry,
     "limit_entry": _limit_entry,
@@ -96,6 +105,7 @@ HANDLERS: Dict[str, Handler] = {
     "close": _close,
     "position_flags": _position_flags,
     "bot_updated": _bot_updated,
+    "bot_deleted": _bot_deleted,
 }
 
 _bot_locks: Dict[int, asyncio.Lock] = {}
