@@ -100,6 +100,13 @@ def test_pyramiding_bot_healthy():
                    last_tick_ms=NOW - 3_000)["status"] == "ok"
 
 
+def test_stale_stream_with_rest_fallback_still_alerts_but_says_so():
+    r = _assess(state="PYRAMIDING", has_open_position=True, registered_for_prices=True,
+                last_tick_ms=NOW - 10 * MIN, fallback_tick_ms=NOW - 2_000)
+    assert r["status"] == "problem"
+    assert "поток цен встал" in r["issues"][0] and "резерв" in r["issues"][0]
+
+
 def test_pyramiding_without_position():
     r = _assess(state="PYRAMIDING", has_open_position=False, registered_for_prices=True)
     assert r["status"] == "problem"

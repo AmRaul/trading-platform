@@ -52,6 +52,7 @@ _mock_websocket.manager.broadcast_event = AsyncMock()
 _mock_psm = MagicMock()
 _mock_psm.register_strategy = AsyncMock()
 _mock_psm.unregister_strategy = MagicMock()
+_mock_psm.fallback_tick_ms = {}
 _mock_websocket.price_stream_manager = _mock_psm
 sys.modules["app.services.websocket"] = _mock_websocket
 

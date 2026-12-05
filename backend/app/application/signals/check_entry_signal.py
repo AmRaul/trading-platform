@@ -1,3 +1,4 @@
+import asyncio
 import time
 from typing import Dict, Optional
 
@@ -50,7 +51,7 @@ class CheckEntrySignalUseCase:
         if got is None:
             return NO_DATA
         signal_candles, daily = got
-        return EXIT_EVALUATORS[cfg["type"]](side, signal_candles, daily, cfg)
+        return await asyncio.to_thread(EXIT_EVALUATORS[cfg["type"]], side, signal_candles, daily, cfg)
 
     async def execute(self, symbol: str, side: str, cfg: Dict, now_ms: Optional[int] = None) -> EntrySignalResult:
         now_ms = now_ms or int(time.time() * 1000)
@@ -59,7 +60,7 @@ class CheckEntrySignalUseCase:
             return NO_DATA
         signal_candles, daily = got
         if cfg.get("type") == "donchian":
-            return evaluate_entry(side, signal_candles, daily, cfg)
+            return await asyncio.to_thread(evaluate_entry, side, signal_candles, daily, cfg)
 
         trend_candles = None
         if cfg.get("trend_ema_period"):
@@ -69,4 +70,5 @@ class CheckEntrySignalUseCase:
                 return NO_DATA
             trend_candles = closed_candles(raw_trend, INTERVAL_MS[ttf], now_ms)
 
-        return evaluate_entry(side, signal_candles, trend_candles, cfg)
+        # расчёт индикаторов (pandas) — в потоке: цикл событий тем временем раздаёт тики ботам
+        return await asyncio.to_thread(evaluate_entry, side, signal_candles, trend_candles, cfg)

@@ -29,6 +29,7 @@ def assess_bot(
     last_check: Optional[Dict],
     now_ms: int,
     last_tick_ms: Optional[int] = None,
+    fallback_tick_ms: Optional[int] = None,
 ) -> Dict:
     issues, notes = [], []
     entry_signal = (config or {}).get("entry_signal")
@@ -62,7 +63,10 @@ def assess_bot(
             else:
                 issues.append("тики цены по монете не приходили с запуска бэкенда — стоп и добор не отслеживаются")
         elif now_ms - last_tick_ms > TICK_STALE_MS:
-            issues.append(f"последний тик цены {(now_ms - last_tick_ms) // 60_000} мин назад — поток цен встал")
+            msg = f"последний тик цены {(now_ms - last_tick_ms) // 60_000} мин назад — поток цен встал"
+            if fallback_tick_ms and now_ms - fallback_tick_ms < 60_000:
+                msg += "; цена идёт резервом из REST Bybit, стоп и тейк отслеживаются"
+            issues.append(msg)
         else:
             notes.append(f"цена получена {(now_ms - last_tick_ms) // 1000} с назад")
         if state == "PYRAMIDING" and not has_open_position:

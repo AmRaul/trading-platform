@@ -47,7 +47,7 @@ async def market_context(
     candles = await market.get_klines(symbol, tf, HISTORY)
     if not candles:
         raise HTTPException(status_code=404, detail=f"Нет свечей Bybit для {symbol}")
-    ctx = build_market_context(candles, tf, bars)
+    ctx = await asyncio.to_thread(build_market_context, candles, tf, bars)
     ctx["symbol"] = symbol
     ctx["derivatives"] = await _derivatives(symbol)
     return ctx
@@ -120,6 +120,7 @@ async def build_bots_health(db: AsyncSession, user_id: int) -> Dict[str, Any]:
             registered_for_prices=b.id in price_stream_manager.registered_bots,
             scheduler_running=signal_scheduler.running, scheduler_started_ms=signal_scheduler.started_ms,
             last_check=last, now_ms=now_ms, last_tick_ms=tick,
+            fallback_tick_ms=price_stream_manager.fallback_tick_ms.get(b.symbol),
         )
         # проблемы исполнения: биржа не подтвердила ордер, позиция-сирота (services/exchange_issues)
         exec_issues = exchange_issues.issues_for(b.id)

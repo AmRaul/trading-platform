@@ -4,6 +4,7 @@
 
 Только чтение; свечи грузятся в момент открытия графика.
 """
+import asyncio
 import time
 from typing import Dict, List, Optional
 
@@ -66,7 +67,7 @@ async def build_chart(market: MarketData, symbol: str, timeframe: str, from_ms: 
                     daily = await series("D")
                 elif cfg.get("trend_ema_period"):
                     trend = await series(cfg.get("trend_timeframe", "D"))
-                ov = build_overlay(b["side"], cfg, candles, trend, daily, now_ms)
+                ov = await asyncio.to_thread(build_overlay, b["side"], cfg, candles, trend, daily, now_ms)
                 overlays[key] = {
                     "lines": [dict(l, points=[{"time": _sec(p["time"]), "value": p["value"]}
                                               for p in l["points"] if p["time"] >= from_ms]) for l in ov["lines"]],
