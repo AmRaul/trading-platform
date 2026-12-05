@@ -354,13 +354,24 @@ async def bots_chart(
                           "price": t.exit_price, "reason": t.exit_reason, "pnl": t.pnl, "pnl_percent": t.pnl_percent,
                           "fees": t.fees, "average_price": t.average_price, "total_orders": t.total_orders,
                           "opened_at": int(t.opened_at.timestamp()) if t.opened_at else None})
+        from app.domain.trading.entities import OrderInfo
+        from app.domain.trading.planned_orders import planned_orders
+        by_id = {b.id: b for b in bots}
         pq = select(Position).where(Position.bot_id.in_(ids), Position.is_open == True)  # noqa: E712
         for p in (await db.execute(pq)).scalars():
             live = await get_position_state(str(p.bot_id)) or {}
+            filled = (await db.execute(select(Order).where(
+                Order.position_id == p.id, Order.status == "FILLED").order_by(Order.order_number))).scalars().all()
+            bot = by_id.get(p.bot_id)
+            plan = []
+            if bot and (bot.config or {}).get("bot_type") != "straddle":
+                plan = planned_orders(bot.config or {}, bot.side,
+                                      [OrderInfo(o.order_number, o.price, o.size) for o in filled])
             open_positions.append({"bot_id": p.bot_id, "position_id": p.id,
                                    "average_price": live.get("average_price", p.average_price),
                                    "current_sl": live.get("current_sl", p.current_sl),
                                    "total_size": live.get("total_size", p.total_size),
+                                   "planned_orders": plan,
                                    "opened_at": int(p.opened_at.timestamp()) if p.opened_at else None})
     chart.update(orders=orders, exits=exits, open_positions=open_positions)
     return chart
