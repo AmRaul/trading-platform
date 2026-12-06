@@ -117,8 +117,10 @@ async def test_bybit_hedge_stop_from_side_avg():
 
 
 @pytest.mark.asyncio
-async def test_bybit_one_way_unchanged():
+async def test_bybit_regular_bot_follows_coin_mode():
+    # обычный бот (hedge=False) на монете в хедже — idx по своей стороне, а не 0 (было ErrCode 10001)
     a = _hedge_bybit()
     a._hedge = False
+    a._client.switch_position_mode.side_effect = Exception("position is not empty (ErrCode: 110024)")
     await a.open_position("SOLUSDT", "long", 100, 5, None, None)
-    assert a._client.place_order.call_args.kwargs["positionIdx"] == 0
+    assert a._client.place_order.call_args.kwargs["positionIdx"] == 1

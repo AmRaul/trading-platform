@@ -24,9 +24,14 @@ class BybitExecutorAdapter:
     call. Two API calls instead of one, but SL/TP end up computed from the
     actual fill price, not the pre-slippage entry estimate.
 
-    hedge=True — режим хеджа Bybit (positionIdx 1 — LONG, 2 — SHORT): LONG и
-    SHORT по одной монете живут одновременно (straddle-бот). По умолчанию —
-    односторонний режим (positionIdx 0), как у остальных ботов.
+    Режим позиции Bybit задаётся на монету для всего аккаунта, а не на бота. Перед
+    входом монета переводится в режим хеджа (positionIdx 1 — LONG, 2 — SHORT): тогда
+    лонг одного бота и шорт другого (или обе ноги straddle) по одной монете — разные
+    позиции, а не одна общая. Если перевести нельзя (на монете открыта позиция в
+    одностороннем режиме), бот работает в том режиме, что стоит на монете.
+    Режим монеты узнаётся по get_positions (в хедже строки с positionIdx 1 и 2,
+    в одностороннем — 0) и запоминается; hedge — режим, пока узнать не удалось.
+    Два бота в ОДНУ сторону по одной монете одного аккаунта всё равно делят позицию.
     """
 
     # symbol -> (qtyStep, minOrderQty, tickSize); биржевые параметры меняются редко
@@ -37,19 +42,76 @@ class BybitExecutorAdapter:
         self._testnet = testnet
         self._hedge = hedge
 
-    def _idx(self, side: str) -> int:
-        if not self._hedge:
+    def _modes(self) -> Dict[str, bool]:
+        """symbol -> стоит ли на монете режим хеджа (то, что уже узнали с биржи)."""
+        if "_mode_cache" not in self.__dict__:
+            self._mode_cache: Dict[str, bool] = {}
+        return self._mode_cache
+
+    async def _detect_mode(self, symbol: str) -> bool:
+        """Режим монеты на аккаунте по строкам позиций. Не узнали — режим по умолчанию (не запоминаем)."""
+        try:
+            resp = await self._run(lambda: self._client.get_positions(category="linear", symbol=symbol))
+            rows = resp.get("result", {}).get("list", []) if resp.get("retCode") == 0 else []
+        except Exception as e:  # pybit бросает исключение на retCode != 0
+            logger.warning(f"[Bybit] get_positions {symbol} (режим позиции): {e}")
+            rows = []
+        idxs = {int(r["positionIdx"]) for r in rows if r.get("positionIdx") is not None}
+        if not idxs:
+            return getattr(self, "_hedge", False)
+        hedge = bool(idxs & {1, 2})
+        self._modes()[symbol] = hedge
+        return hedge
+
+    async def _idx(self, symbol: str, side: str) -> int:
+        hedge = self._modes().get(symbol)
+        if hedge is None:
+            hedge = await self._detect_mode(symbol)
+        if not hedge:
             return 0
         return 1 if side.lower() == "long" else 2
 
     async def ensure_hedge_mode(self, symbol: str) -> Dict:
         """Переключает монету в режим хеджа (нужен до открытия позиций)."""
-        resp = await self._run(lambda: self._client.switch_position_mode(category="linear", symbol=symbol, mode=3))
-        # 110025 — режим уже такой
-        if resp.get("retCode") in (0, 110025):
+        try:
+            resp = await self._run(lambda: self._client.switch_position_mode(category="linear", symbol=symbol, mode=3))
+            code, msg = resp.get("retCode"), resp.get("retMsg")
+        except Exception as e:  # pybit бросает исключение на retCode != 0
+            code, msg = (110025 if "110025" in str(e) else None), str(e)
+        if code in (0, 110025):  # 110025 — режим уже такой
+            self._modes()[symbol] = True
             return {"success": True}
-        logger.error(f"[Bybit] switch_position_mode failed: {resp.get('retMsg')}")
-        return {"success": False, "error": resp.get("retMsg")}
+        logger.warning(f"[Bybit] switch_position_mode {symbol} failed: {msg}")
+        return {"success": False, "error": msg}
+
+    async def _prepare_entry_mode(self, symbol: str) -> None:
+        """Перед входом — хедж на монете. Не вышло (на монете открыта позиция в одностороннем
+        режиме) — входим в режиме, который стоит на монете, как до перехода на хедж."""
+        if (await self.ensure_hedge_mode(symbol))["success"]:
+            return
+        hedge = await self._detect_mode(symbol)
+        logger.warning(f"[Bybit] {symbol}: хедж не включён, вход в режиме {'хеджа' if hedge else 'одностороннем'}")
+
+    async def _place_order(self, symbol: str, pos_side: str, **kw) -> Dict:
+        """place_order с positionIdx по режиму монеты. Bybit ответил «positionIdx не совпадает
+        с режимом» (режим сменили вручную или другой бот) — перечитать режим и повторить раз."""
+        for attempt in range(2):
+            idx = await self._idx(symbol, pos_side)
+            resp, exc = None, None
+            try:
+                resp = await self._run(lambda: self._client.place_order(
+                    category="linear", symbol=symbol, positionIdx=idx, **kw))
+                err = "" if resp.get("retCode") == 0 else str(resp.get("retMsg"))
+            except Exception as e:  # pybit бросает исключение на retCode != 0
+                exc, err = e, str(e)
+            if attempt == 0 and "position idx not match position mode" in err:
+                logger.warning(f"[Bybit] {symbol}: positionIdx {idx} не подходит к режиму монеты — перечитываю режим")
+                self._modes().pop(symbol, None)
+                if await self._detect_mode(symbol) != (idx != 0):
+                    continue
+            if exc is not None:
+                raise exc
+            return resp
 
     async def _instrument(self, symbol: str) -> Optional[Tuple[Decimal, Decimal, Decimal]]:
         key = f"{'test' if self._testnet else 'main'}:{symbol}"
@@ -118,8 +180,10 @@ class BybitExecutorAdapter:
             logger.error(f"[Bybit] get_positions failed: {response.get('retMsg')}")
             return []
         rows = response.get("result", {}).get("list", [])
-        if self._hedge and side:
-            rows = [r for r in rows if r.get("positionIdx") == self._idx(side)]
+        if side:
+            idx = await self._idx(symbol, side)
+            if idx:
+                rows = [r for r in rows if r.get("positionIdx") == idx]
         return rows
 
     async def _get_avg_price(self, symbol: str, side: Optional[str] = None) -> Optional[float]:
@@ -133,7 +197,7 @@ class BybitExecutorAdapter:
         self, symbol: str, side: str, avg_price: float, sl_percent: Optional[float], tp_percent: Optional[float]
     ) -> Dict:
         is_long = side.lower() == "long"
-        params: Dict = {"category": "linear", "symbol": symbol, "positionIdx": self._idx(side)}
+        params: Dict = {"category": "linear", "symbol": symbol, "positionIdx": await self._idx(symbol, side)}
 
         if sl_percent is not None:
             sl_price = avg_price * (1 - sl_percent / 100) if is_long else avg_price * (1 + sl_percent / 100)
@@ -172,20 +236,12 @@ class BybitExecutorAdapter:
         if qty is None:
             logger.error(f"[Bybit] open_position: {err}")
             return {"success": False, "error": err}
+        await self._prepare_entry_mode(symbol)
         lev_err = await self._ensure_leverage(symbol, leverage)
         if lev_err:
             return {"success": False, "error": lev_err}
 
-        order_result = await self._run(
-            lambda: self._client.place_order(
-                category="linear",
-                symbol=symbol,
-                side=self._side(side),
-                orderType="Market",
-                qty=qty,
-                positionIdx=self._idx(side),
-            )
-        )
+        order_result = await self._place_order(symbol, side, side=self._side(side), orderType="Market", qty=qty)
         if order_result.get("retCode") != 0:
             logger.error(f"[Bybit] open_position failed: {order_result.get('retMsg')}")
             return {"success": False, "error": order_result.get("retMsg")}
@@ -210,16 +266,7 @@ class BybitExecutorAdapter:
             logger.error(f"[Bybit] add_to_position: {err}")
             return {"success": False, "error": err}
 
-        order_result = await self._run(
-            lambda: self._client.place_order(
-                category="linear",
-                symbol=symbol,
-                side=self._side(side),
-                orderType="Market",
-                qty=qty,
-                positionIdx=self._idx(side),
-            )
-        )
+        order_result = await self._place_order(symbol, side, side=self._side(side), orderType="Market", qty=qty)
         if order_result.get("retCode") != 0:
             logger.error(f"[Bybit] add_to_position failed: {order_result.get('retMsg')}")
             return {"success": False, "error": order_result.get("retMsg")}
@@ -244,17 +291,8 @@ class BybitExecutorAdapter:
         else:
             qty = quantity
 
-        order_result = await self._run(
-            lambda: self._client.place_order(
-                category="linear",
-                symbol=symbol,
-                side=self._opposite_side(side),
-                orderType="Market",
-                qty=str(qty),
-                reduceOnly=True,
-                positionIdx=self._idx(side),
-            )
-        )
+        order_result = await self._place_order(
+            symbol, side, side=self._opposite_side(side), orderType="Market", qty=str(qty), reduceOnly=True)
         if order_result.get("retCode") != 0:
             logger.error(f"[Bybit] close_position failed: {order_result.get('retMsg')}")
             return {"success": False, "error": order_result.get("retMsg")}

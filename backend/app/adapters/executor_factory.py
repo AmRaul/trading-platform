@@ -32,7 +32,8 @@ async def build_executor(bot: Bot, db: AsyncSession) -> ExchangeExecutor:
             api_key=decrypt(account.api_key),
             api_secret=decrypt(account.api_secret),
             testnet=account.testnet,
-            # straddle держит LONG и SHORT по монете одновременно
+            # режим монеты узнаётся с биржи; это — режим, пока узнать не удалось
+            # (straddle держит LONG и SHORT по монете одновременно, ему нужен хедж)
             hedge=(bot.config or {}).get("bot_type") == "straddle",
         )
 
