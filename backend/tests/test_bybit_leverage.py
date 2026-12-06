@@ -13,6 +13,7 @@ def _ex(set_leverage):
     c = MagicMock()
     c.get_tickers.return_value = {"retCode": 0, "result": {"list": [{"lastPrice": "100"}]}}
     c.set_leverage.side_effect = set_leverage
+    c.switch_position_mode.return_value = {"retCode": 0}
     c.place_order.return_value = {"retCode": 0, "result": {"orderId": "o1"}}
     c.get_positions.return_value = {"retCode": 0, "result": {"list": [{"avgPrice": "100", "size": "1"}]}}
     c.set_trading_stop.return_value = {"retCode": 0}
