@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { walletsApi } from '@/lib/api';
 import Navbar from '@/components/Navbar';
+import ExchangesSection from './ExchangesSection';
 import { Plus, Trash2, RefreshCw, Wallet as WalletIcon, Copy, Check } from 'lucide-react';
 
 interface Asset { symbol: string; amount: number; native: boolean; usdt: number | null }
@@ -139,8 +140,11 @@ export default function PortfolioPage() {
     <div className="min-h-screen bg-gray-900 text-white">
       <Navbar />
       <div className="max-w-5xl mx-auto px-4 py-8">
+        <h1 className="text-3xl font-bold mb-6">Портфель</h1>
+        <ExchangesSection />
+
         <div className="flex flex-wrap items-end justify-between gap-4 mb-2">
-          <h1 className="text-3xl font-bold">Портфель</h1>
+          <h2 className="text-xl font-semibold">Кошельки</h2>
           {wallets.length > 0 && (
             <div className="text-right">
               <div className="text-sm text-gray-400">Всего в кошельках</div>
@@ -171,8 +175,7 @@ export default function PortfolioPage() {
           {formError && <p className="w-full text-red-400 text-sm">{formError}</p>}
         </form>
 
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-xl font-semibold">Кошельки</h2>
+        <div className="flex items-center justify-end mb-3">
           {wallets.length > 0 && (
             <button onClick={() => refetch()} disabled={isFetching} className="flex items-center gap-1 text-sm text-gray-400 hover:text-white disabled:opacity-50">
               <RefreshCw size={14} className={isFetching ? 'animate-spin' : ''} /> обновить
