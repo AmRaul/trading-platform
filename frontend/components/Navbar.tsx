@@ -14,6 +14,7 @@ const NAV_GROUPS = [
       { href: '/ready-strategies', label: 'Ready Strategies' },
       { href: '/bots', label: 'Bots' },
       { href: '/positions', label: 'Positions' },
+      { href: '/portfolio', label: 'Портфель' },
       { href: '/history', label: 'History' },
       { href: '/chart', label: 'График' },
     ],
