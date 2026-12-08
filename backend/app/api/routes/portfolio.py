@@ -114,16 +114,22 @@ async def exchanges(db: AsyncSession = Depends(get_db), current_user: User = Dep
         _mark_prices(sorted({s for (_, s, _) in paper_bots})))
     paper = paper_rows(paper_bots, marks)
 
+    return summarize(list(accounts), paper)
+
+
+def summarize(accounts: List[Dict], paper: List[Dict]) -> Dict:
+    """Итоги по биржам (бумага в капитал не входит) и по бумажным позициям."""
     real = [a for a in accounts if a["ok"]]
     equity = [a["balance"]["equity"] for a in real if a.get("balance") and a["balance"].get("equity") is not None]
     return {
-        "accounts": list(accounts),
+        "accounts": accounts,
         "paper": {"positions": paper,
                   "unrealized_pnl": round(sum(p["unrealized_pnl"] or 0 for p in paper), 2),
                   "value_usdt": round(sum(p["value_usdt"] for p in paper), 2)},
         "summary": {
             "equity_usdt": round(sum(equity), 2),
-            "accounts_without_balance": [a["name"] for a in accounts if not (a["ok"] and a.get("balance"))],
+            "accounts_without_balance": [a["name"] for a in accounts
+                                         if not (a["ok"] and a.get("balance") and a["balance"].get("equity") is not None)],
             "open_positions": sum(len(a["positions"]) for a in real),
             "unrealized_pnl": round(sum(p["unrealized_pnl"] for a in real for p in a["positions"]), 2),
         },

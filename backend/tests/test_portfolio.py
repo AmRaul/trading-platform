@@ -77,3 +77,72 @@ def test_paper_rows_pnl_by_mark_and_side():
     assert eth["unrealized_pnl"] == 20.0 and eth["stop_loss"] == 90 and eth["forward_test"] == "donchian/long"
     assert sol["mark_price"] is None and sol["unrealized_pnl"] is None and sol["value_usdt"] == 500.0
     assert len(rows) == 2
+
+
+# --- сборка аккаунта и итоги -----------------------------------------------------------
+
+import asyncio  # noqa: E402
+
+from app.api.routes import portfolio as pf  # noqa: E402
+
+ACC = SimpleNamespace(id=7, name="Main")
+BAL = {"ok": True, "account_type": "UNIFIED", "equity": 1000.0, "wallet": 990.0, "available": 700.0,
+       "unrealized_pnl": 10.0, "margin": 300.0}
+
+
+class _Reader:
+    def __init__(self, bal=BAL, pos=None, delay=0.0):
+        self.bal, self.delay = bal, delay
+        self.pos = pos if pos is not None else {"ok": True, "positions": [
+            {"symbol": "SOLUSDT", "side": "SHORT", "unrealized_pnl": 20.0},
+            {"symbol": "ETHUSDT", "side": "LONG", "unrealized_pnl": -5.0}]}
+
+    async def wallet_balance(self):
+        await asyncio.sleep(self.delay)
+        return self.bal
+
+    async def open_positions(self):
+        return self.pos
+
+
+@pytest.mark.asyncio
+async def test_account_positions_tagged_with_bot():
+    bots = {(7, "SOLUSDT", "SHORT"): {"bot_id": 3, "name": "alt short"},
+            (8, "ETHUSDT", "LONG"): {"bot_id": 4, "name": "чужой аккаунт"}}  # другой аккаунт — не наш на этом
+    a = await pf._exchange_account("bybit", ACC, _Reader(), bots)
+    assert a["ok"] and a["balance"] == BAL
+    tags = {p["symbol"]: p["bot"] for p in a["positions"]}
+    assert tags == {"SOLUSDT": {"bot_id": 3, "name": "alt short"}, "ETHUSDT": None}
+
+
+@pytest.mark.asyncio
+async def test_account_without_reader_and_with_api_error():
+    a = await pf._exchange_account("cryptorg", ACC, None, {})
+    assert not a["ok"] and "ключа" in a["error"] and a["positions"] == []
+    a = await pf._exchange_account("bybit", ACC, _Reader(pos={"ok": False, "error": "API key is invalid."}), {})
+    assert not a["ok"] and a["error"] == "API key is invalid."
+
+
+@pytest.mark.asyncio
+async def test_balance_failure_keeps_positions():
+    a = await pf._exchange_account("bybit", ACC, _Reader(bal={"ok": False, "error": "timeout"}), {})
+    assert a["ok"] and a["balance"] is None and a["balance_error"] == "timeout" and len(a["positions"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_account_timeout(monkeypatch):
+    monkeypatch.setattr(pf, "ACCOUNT_TIMEOUT_SEC", 0.01)
+    a = await pf._exchange_account("bybit", ACC, _Reader(delay=1), {})
+    assert not a["ok"] and a["error"] == "биржа не ответила"
+
+
+def test_summary_counts_only_reachable_accounts_and_skips_paper_in_equity():
+    ok = {"name": "Main", "ok": True, "balance": BAL,
+          "positions": [{"unrealized_pnl": 20.0}, {"unrealized_pnl": -5.0}]}
+    no_bal = {"name": "Second", "ok": True, "balance": None, "positions": [{"unrealized_pnl": 1.0}]}
+    down = {"name": "Cryptorg", "ok": False, "balance": None, "positions": []}
+    paper = [{"unrealized_pnl": 7.0, "value_usdt": 100.0}, {"unrealized_pnl": None, "value_usdt": 50.0}]
+    s = pf.summarize([ok, no_bal, down], paper)
+    assert s["summary"] == {"equity_usdt": 1000.0, "accounts_without_balance": ["Second", "Cryptorg"],
+                            "open_positions": 3, "unrealized_pnl": 16.0}
+    assert s["paper"]["unrealized_pnl"] == 7.0 and s["paper"]["value_usdt"] == 150.0
