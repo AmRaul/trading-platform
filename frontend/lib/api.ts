@@ -263,6 +263,18 @@ export interface AccountCheck {
 }
 
 // Bybit Accounts API — direct Bybit API key trading, separate from Cryptorg
+export const portfolioApi = {
+  exchanges: () => api.get('/api/portfolio/exchanges'),
+};
+
+export const walletsApi = {
+  getAll: () => api.get('/api/wallets/'),
+  create: (data: { name: string; address: string }) => api.post('/api/wallets/', data),
+  rename: (id: number, name: string) => api.put(`/api/wallets/${id}`, { name }),
+  delete: (id: number) => api.delete(`/api/wallets/${id}`),
+  balances: () => api.get('/api/wallets/balances'),
+};
+
 export const bybitAccountsApi = {
   getAll: () => api.get('/api/bybit-accounts/'),
   create: (data: { name: string; api_key: string; api_secret: string; testnet?: boolean }) =>

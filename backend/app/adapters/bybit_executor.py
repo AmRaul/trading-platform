@@ -321,6 +321,56 @@ class BybitExecutorAdapter:
                 value += qty * float(row.get("avgPrice") or 0)
         return size, (value / size if size else 0.0)
 
+    @staticmethod
+    def _position_row(r: Dict) -> Dict:
+        return {
+            "symbol": r["symbol"], "side": "LONG" if r.get("side") == "Buy" else "SHORT",
+            "size": float(r["size"]), "avg_price": float(r.get("avgPrice") or 0),
+            "mark_price": float(r.get("markPrice") or 0), "value_usdt": float(r.get("positionValue") or 0),
+            "unrealized_pnl": float(r.get("unrealisedPnl") or 0), "leverage": r.get("leverage"),
+            "liq_price": float(r.get("liqPrice") or 0) or None,
+            "stop_loss": float(r.get("stopLoss") or 0) or None,
+            "take_profit": float(r.get("takeProfit") or 0) or None,
+            "opened_at_ms": int(r.get("createdTime") or 0) or None,
+        }
+
+    async def open_positions(self) -> Dict:
+        """Открытые USDT-перпы счёта (включая ручные). Только чтение.
+        {"ok": True, "positions": [...]} или {"ok": False, "error"}."""
+        try:
+            resp = await self._run(lambda: self._client.get_positions(category="linear", settleCoin="USDT"))
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+        if resp.get("retCode") != 0:
+            return {"ok": False, "error": resp.get("retMsg")}
+        rows = [r for r in resp.get("result", {}).get("list", []) if r.get("size") and float(r["size"]) > 0]
+        return {"ok": True, "positions": [self._position_row(r) for r in rows]}
+
+    async def wallet_balance(self) -> Dict:
+        """Баланс счёта в USDT: единый счёт (UNIFIED), для классического — CONTRACT/USDT.
+        equity — с нереализованным PnL, wallet — без него, available — свободно под новые позиции."""
+        def num(x):
+            try:
+                return float(x)
+            except (TypeError, ValueError):
+                return None
+        try:
+            resp = await self._run(lambda: self._client.get_wallet_balance(accountType="UNIFIED"))
+            if resp.get("retCode") == 0 and resp.get("result", {}).get("list"):
+                a = resp["result"]["list"][0]
+                return {"ok": True, "account_type": "UNIFIED", "equity": num(a.get("totalEquity")),
+                        "wallet": num(a.get("totalWalletBalance")), "available": num(a.get("totalAvailableBalance")),
+                        "unrealized_pnl": num(a.get("totalPerpUPL")), "margin": num(a.get("totalInitialMargin"))}
+            resp = await self._run(lambda: self._client.get_wallet_balance(accountType="CONTRACT", coin="USDT"))
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+        if resp.get("retCode") != 0 or not resp.get("result", {}).get("list"):
+            return {"ok": False, "error": resp.get("retMsg") or "пустой ответ"}
+        coin = next((c for c in resp["result"]["list"][0].get("coin", []) if c.get("coin") == "USDT"), {})
+        return {"ok": True, "account_type": "CONTRACT", "equity": num(coin.get("equity")),
+                "wallet": num(coin.get("walletBalance")), "available": num(coin.get("availableToWithdraw")),
+                "unrealized_pnl": num(coin.get("unrealisedPnl")), "margin": num(coin.get("totalPositionIM"))}
+
     async def account_overview(self, days: int = 30, now_ms: Optional[int] = None) -> Dict:
         """Всё, что видно на счёте: открытые позиции (включая ручные) и закрытые сделки
         за days дней (Bybit closed-pnl, окнами по 7 дней — больше API за раз не отдаёт).
@@ -329,23 +379,10 @@ class BybitExecutorAdapter:
         now_ms = now_ms or int(_time.time() * 1000)
         week = 7 * 24 * 3600 * 1000
         try:
-            pos_resp = await self._run(lambda: self._client.get_positions(category="linear", settleCoin="USDT"))
-            if pos_resp.get("retCode") != 0:
-                return {"ok": False, "error": pos_resp.get("retMsg")}
-            positions = []
-            for r in pos_resp.get("result", {}).get("list", []):
-                if not r.get("size") or float(r["size"]) <= 0:
-                    continue
-                positions.append({
-                    "symbol": r["symbol"], "side": "LONG" if r.get("side") == "Buy" else "SHORT",
-                    "size": float(r["size"]), "avg_price": float(r.get("avgPrice") or 0),
-                    "mark_price": float(r.get("markPrice") or 0), "value_usdt": float(r.get("positionValue") or 0),
-                    "unrealized_pnl": float(r.get("unrealisedPnl") or 0), "leverage": r.get("leverage"),
-                    "liq_price": float(r.get("liqPrice") or 0) or None,
-                    "stop_loss": float(r.get("stopLoss") or 0) or None,
-                    "take_profit": float(r.get("takeProfit") or 0) or None,
-                    "opened_at_ms": int(r.get("createdTime") or 0) or None,
-                })
+            pos = await self.open_positions()
+            if not pos["ok"]:
+                return pos
+            positions = pos["positions"]
 
             closed = []
             end = now_ms

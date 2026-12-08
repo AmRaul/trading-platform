@@ -1,6 +1,7 @@
-FROM python:3.13-alpine
+FROM python:3.13-alpine3.22
 
-# клиент той же версии, что и сервер (postgres:16-alpine): дамп 17-го клиента не восстанавливается в 16 без ошибок
+# клиент той же версии, что и сервер (postgres:16-alpine): дамп 17-го клиента не восстанавливается в 16 без ошибок.
+# Alpine закреплён: postgresql16-client есть только до 3.22, с 3.23 его убрали из репозитория.
 RUN apk add --no-cache postgresql16-client openssl
 WORKDIR /app
 COPY requirements.txt .
