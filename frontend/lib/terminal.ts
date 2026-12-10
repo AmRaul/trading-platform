@@ -70,6 +70,27 @@ export const terminalApi = {
   close: (a: AccountRef, body: { symbol: string; side: Side; fraction: number; price?: number }) => api.post(`${base(a)}/positions/close`, body),
 };
 
+export interface ClosedTrade {
+  symbol: string; side: Side; qty: number; entry_price: number; exit_price: number; value_usdt: number;
+  pnl: number; leverage: string | null; closed_at_ms: number;
+}
+
+export interface HistoryResponse { days: number; closed: ClosedTrade[]; total_pnl: number; wins: number; count: number }
+
+export interface JournalRow {
+  id: number; time: string | null; exchange: Exchange; account_id: number; account_name: string | null;
+  action: 'place' | 'cancel' | 'amend' | 'stops' | 'close'; symbol: string | null; side: Side | null;
+  order_type: string | null; amount_usdt: number | null; price: number | null; leverage: number | null;
+  stop_loss: number | null; take_profit: number | null; fraction: number | null; order_id: string | null;
+  success: boolean; error: string | null; qty: string | number | null;
+}
+
+export const terminalHistoryApi = {
+  history: (a: AccountRef, days: number) => api.get<HistoryResponse>(`${base(a)}/history`, { params: { days } }),
+  journal: (a: AccountRef, limit = 100) =>
+    api.get<JournalRow[]>('/api/terminal/journal', { params: { exchange: a.exchange, account_id: a.id, limit } }),
+};
+
 /** Текст ошибки из ответа API */
 export function apiError(e: unknown): string {
   const r = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;

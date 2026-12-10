@@ -12,6 +12,7 @@ capabilities в /accounts.
 - каждый ордер, отмена, перенос, SL/TP и закрытие пишутся в лог: кто, что, ответ биржи.
 """
 import asyncio
+import json
 import logging
 import time
 from typing import List, Optional
@@ -33,7 +34,7 @@ from app.core.encryption import decrypt
 from app.domain.indicators.standard import INDICATORS, compute
 from app.domain.signals.chart_series import INTERVAL_MS
 from app.domain.terminal.orders import OrderRequest, validate_stops
-from app.models import Bot, Position, User
+from app.models import Bot, Position, TerminalAction, User
 from app.models.bybit_account import BybitAccount
 from app.models.cryptorg_account import CryptorgAccount
 from app.services.cryptorg import get_cryptorg_client
@@ -103,9 +104,58 @@ async def _guard_or_409(db, user, exchange, account_id, symbol, side):
             f"Управляйте через бота или остановите его."))
 
 
-def _audit(user: User, exchange: str, account_id: int, action: str, payload, result) -> None:
-    logger.info("terminal user=%s account=%s:%s action=%s payload=%s result=%s",
-                user.id, exchange, account_id, action, payload, result)
+JOURNAL_FIELDS = ("symbol", "side", "order_type", "amount_usdt", "price", "leverage", "stop_loss", "take_profit",
+                  "fraction", "client_id")
+
+
+def _jsonable(v):
+    return json.loads(json.dumps(v, default=str)) if v is not None else None
+
+
+class journal:
+    """Каждое действие терминала — строка в terminal_actions (и в лог), включая отказы:
+    проверка, позиция бота (409), ошибка биржи. Ошибка записи журнала действие не ломает.
+
+        async with journal(db, user, exchange, acc, "place", payload) as j:
+            j.result = await ex.place(...)
+    """
+
+    def __init__(self, db: AsyncSession, user: User, exchange: str, account, action: str, payload: dict):
+        self.db, self.user, self.exchange, self.account = db, user, exchange, account
+        self.action, self.payload, self.result = action, payload, None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        res = self.result or {}
+        if self.result is not None:
+            ok, err = bool(res.get("success")), res.get("error")
+        elif isinstance(exc, HTTPException):
+            ok, err = False, str(exc.detail)
+        elif exc is not None:
+            ok, err = False, f"{type(exc).__name__}: {exc}"[:300]
+        else:
+            ok, err = True, None
+        p = self.payload
+        logger.info("terminal user=%s account=%s:%s action=%s payload=%s ok=%s result=%s",
+                    self.user.id, self.exchange, self.account.id, self.action, p, ok, self.result or err)
+        try:
+            self.db.add(TerminalAction(
+                user_id=self.user.id, exchange=self.exchange, account_id=self.account.id,
+                account_name=getattr(self.account, "name", None), action=self.action,
+                **{k: p.get(k) for k in JOURNAL_FIELDS},
+                order_id=res.get("order_id") or p.get("order_id"),
+                success=ok, error=(str(err)[:500] if err else None),
+                request=_jsonable(p), response=_jsonable(self.result)))
+            await self.db.commit()
+        except Exception as e:  # журнал не должен ломать торговлю
+            logger.error("terminal journal write failed: %s", e)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+        return False
 
 
 def _fail(result: dict):
@@ -189,10 +239,11 @@ async def place_order(exchange: str, account_id: int, body: OrderIn, db: AsyncSe
     req = OrderRequest(symbol=_symbol(body.symbol), side=body.side.upper(), order_type=body.order_type.lower(),
                        amount_usdt=body.amount_usdt, leverage=body.leverage, price=body.price,
                        stop_loss=body.stop_loss, take_profit=body.take_profit, client_id=body.client_id)
-    await _guard_or_409(db, current_user, exchange, account_id, req.symbol, req.side)
-    result = await terminal_for(exchange, acc).place(req)
-    _audit(current_user, exchange, account_id, "place", body.model_dump(), result)
-    return _fail(result)
+    payload = {**body.model_dump(), "symbol": req.symbol, "side": req.side, "order_type": req.order_type}
+    async with journal(db, current_user, exchange, acc, "place", payload) as j:
+        await _guard_or_409(db, current_user, exchange, account_id, req.symbol, req.side)
+        j.result = await terminal_for(exchange, acc).place(req)
+        return _fail(j.result)
 
 
 class CancelIn(BaseModel):
@@ -203,9 +254,10 @@ class CancelIn(BaseModel):
 async def cancel_order(exchange: str, account_id: int, order_id: str, body: CancelIn, db: AsyncSession = Depends(get_db),
                        current_user: User = Depends(get_current_user)):
     acc = await _account(db, current_user, exchange, account_id)
-    result = await terminal_for(exchange, acc).cancel(_symbol(body.symbol), order_id)
-    _audit(current_user, exchange, account_id, "cancel", {"order_id": order_id, **body.model_dump()}, result)
-    return _fail(result)
+    payload = {"order_id": order_id, "symbol": _symbol(body.symbol)}
+    async with journal(db, current_user, exchange, acc, "cancel", payload) as j:
+        j.result = await terminal_for(exchange, acc).cancel(payload["symbol"], order_id)
+        return _fail(j.result)
 
 
 class AmendIn(BaseModel):
@@ -217,9 +269,10 @@ class AmendIn(BaseModel):
 async def amend_order(exchange: str, account_id: int, order_id: str, body: AmendIn, db: AsyncSession = Depends(get_db),
                       current_user: User = Depends(get_current_user)):
     acc = await _account(db, current_user, exchange, account_id)
-    result = await terminal_for(exchange, acc).amend_price(_symbol(body.symbol), order_id, body.price)
-    _audit(current_user, exchange, account_id, "amend", {"order_id": order_id, **body.model_dump()}, result)
-    return _fail(result)
+    payload = {"order_id": order_id, "symbol": _symbol(body.symbol), "price": body.price}
+    async with journal(db, current_user, exchange, acc, "amend", payload) as j:
+        j.result = await terminal_for(exchange, acc).amend_price(payload["symbol"], order_id, body.price)
+        return _fail(j.result)
 
 
 # ---------- позиции ----------
@@ -236,17 +289,17 @@ async def set_stops(exchange: str, account_id: int, body: StopsIn, db: AsyncSess
                     current_user: User = Depends(get_current_user)):
     acc = await _account(db, current_user, exchange, account_id)
     symbol, side = _symbol(body.symbol), body.side.upper()
-    await _guard_or_409(db, current_user, exchange, account_id, symbol, side)
-    ex = terminal_for(exchange, acc)
-    mark = await ex.mark_price(symbol)
-    if not mark:
-        raise HTTPException(status_code=502, detail=f"нет цены {symbol} — у аккаунта нет доступа к счёту?")
-    errors = validate_stops(side, mark, body.stop_loss, body.take_profit)
-    if errors:
-        raise HTTPException(status_code=400, detail="; ".join(errors))
-    result = await ex.set_stops(symbol, side, body.stop_loss, body.take_profit)
-    _audit(current_user, exchange, account_id, "stops", body.model_dump(), result)
-    return _fail(result)
+    async with journal(db, current_user, exchange, acc, "stops", {**body.model_dump(), "symbol": symbol, "side": side}) as j:
+        await _guard_or_409(db, current_user, exchange, account_id, symbol, side)
+        ex = terminal_for(exchange, acc)
+        mark = await ex.mark_price(symbol)
+        if not mark:
+            raise HTTPException(status_code=502, detail=f"нет цены {symbol} — у аккаунта нет доступа к счёту?")
+        errors = validate_stops(side, mark, body.stop_loss, body.take_profit)
+        if errors:
+            raise HTTPException(status_code=400, detail="; ".join(errors))
+        j.result = await ex.set_stops(symbol, side, body.stop_loss, body.take_profit)
+        return _fail(j.result)
 
 
 class CloseIn(BaseModel):
@@ -261,10 +314,57 @@ async def close_position(exchange: str, account_id: int, body: CloseIn, db: Asyn
                          current_user: User = Depends(get_current_user)):
     acc = await _account(db, current_user, exchange, account_id)
     symbol, side = _symbol(body.symbol), body.side.upper()
-    await _guard_or_409(db, current_user, exchange, account_id, symbol, side)
-    result = await terminal_for(exchange, acc).close(symbol, side, body.fraction, body.price)
-    _audit(current_user, exchange, account_id, "close", body.model_dump(), result)
-    return _fail(result)
+    payload = {**body.model_dump(), "symbol": symbol, "side": side, "order_type": "limit" if body.price else "market"}
+    async with journal(db, current_user, exchange, acc, "close", payload) as j:
+        await _guard_or_409(db, current_user, exchange, account_id, symbol, side)
+        j.result = await terminal_for(exchange, acc).close(symbol, side, body.fraction, body.price)
+        return _fail(j.result)
+
+
+# ---------- журнал и история ----------
+
+@router.get("/journal")
+async def journal_list(exchange: Optional[str] = None, account_id: Optional[int] = None,
+                       symbol: Optional[str] = None, limit: int = Query(100, ge=1, le=500),
+                       db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Журнал действий терминала, новые сверху."""
+    q = select(TerminalAction).where(TerminalAction.user_id == current_user.id)
+    if exchange:
+        q = q.where(TerminalAction.exchange == exchange)
+    if account_id is not None:
+        q = q.where(TerminalAction.account_id == account_id)
+    if symbol:
+        q = q.where(TerminalAction.symbol == _symbol(symbol))
+    rows = (await db.execute(q.order_by(TerminalAction.id.desc()).limit(limit))).scalars().all()
+    return [{
+        "id": r.id, "time": r.created_at.isoformat() if r.created_at else None, "exchange": r.exchange,
+        "account_id": r.account_id, "account_name": r.account_name, "action": r.action, "symbol": r.symbol,
+        "side": r.side, "order_type": r.order_type, "amount_usdt": r.amount_usdt, "price": r.price,
+        "leverage": r.leverage, "stop_loss": r.stop_loss, "take_profit": r.take_profit, "fraction": r.fraction,
+        "order_id": r.order_id, "success": r.success, "error": r.error,
+        "qty": (r.response or {}).get("qty") if isinstance(r.response, dict) else None,
+    } for r in rows]
+
+
+@router.get("/{exchange}/{account_id}/history")
+async def history(exchange: str, account_id: int, days: int = Query(7, ge=1, le=90),
+                  db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Закрытые сделки счёта с биржи (Bybit closed-pnl): и ручные, и ботов. Только чтение."""
+    acc = await _account(db, current_user, exchange, account_id)
+    ex = terminal_for(exchange, acc)
+    reader = ex if exchange == "bybit" else getattr(ex, "_reader", None)
+    if reader is None:
+        raise HTTPException(status_code=400, detail="нет ключа чтения счёта — история недоступна")
+    try:
+        res = await asyncio.wait_for(reader.account_overview(days=days), 60)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="биржа не ответила")
+    if not res.get("ok"):
+        raise HTTPException(status_code=502, detail=res.get("error") or "биржа не отдала историю")
+    closed = res["closed"]
+    return {"days": days, "closed": closed,
+            "total_pnl": round(sum(c["pnl"] for c in closed), 2),
+            "wins": sum(1 for c in closed if c["pnl"] > 0), "count": len(closed)}
 
 
 # ---------- свечи и индикаторы ----------
