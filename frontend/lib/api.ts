@@ -3,16 +3,10 @@ import { getAccessToken, goToLogin, refreshAccessToken } from './auth';
 import type { Bot, BotPayload, BotsChart } from './types';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-const SIGNALS_URL = process.env.NEXT_PUBLIC_SIGNALS_URL || 'http://localhost:8020';
 const BACKTESTER_URL = process.env.NEXT_PUBLIC_BACKTESTER_URL || 'http://localhost:8010';
 
 export const api = axios.create({
   baseURL: API_URL,
-  headers: { 'Content-Type': 'application/json' },
-});
-
-export const signalsApi2 = axios.create({
-  baseURL: SIGNALS_URL,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -21,11 +15,11 @@ export const backtesterApi2 = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Токен kandle — во все три API: signals. и backtester. закрыты nginx-проверкой
+// Токен kandle — в оба API: backtester. закрыт nginx-проверкой
 // этого же токена (auth_request → /api/auth/verify)
 type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
 
-for (const client of [api, signalsApi2, backtesterApi2]) {
+for (const client of [api, backtesterApi2]) {
   client.interceptors.request.use(async (config) => {
     if (config.url?.startsWith('/api/auth/')) return config;  // вход/обновление — без Bearer
     const token = await getAccessToken();
@@ -161,55 +155,6 @@ export const readyStrategiesApi = {
     bybit_account_id?: number | null;
     exchange_account_id?: number | null;
   }) => api.post(`/api/ready-strategies/${slug}/launch`, data),
-};
-
-// Screener API — signals service
-export const screenerApi = {
-  getLatest: () => signalsApi2.get('/api/screener/latest'),
-  triggerScan: () => signalsApi2.post('/api/screener/scan'),
-};
-
-// Signals API — signals service
-export const signalsApi = {
-  getAll: (limit = 100) => signalsApi2.get('/api/signals/', { params: { limit } }),
-};
-
-// Trend Signals API — signals service
-export const trendSignalsApi = {
-  getAll: (limit = 200) => signalsApi2.get('/api/trend-signals/', { params: { limit } }),
-};
-
-// Signal Strategies API — signals service
-export const signalStrategiesApi = {
-  getAll: () => signalsApi2.get('/api/signal-strategies/'),
-  create: (data: {
-    name: string;
-    range_min?: number | null;
-    range_max?: number | null;
-    change_min?: number | null;
-    change_max?: number | null;
-    vol_1h_min?: number | null;
-    side: string;
-    description?: string;
-  }) => signalsApi2.post('/api/signal-strategies/', data),
-  update: (id: number, data: Partial<{
-    range_min: number | null;
-    range_max: number | null;
-    change_min: number | null;
-    change_max: number | null;
-    vol_1h_min: number | null;
-    side: string;
-    description: string;
-    is_active: boolean;
-  }>) => signalsApi2.patch(`/api/signal-strategies/${id}`, data),
-  delete: (id: number) => signalsApi2.delete(`/api/signal-strategies/${id}`),
-};
-
-// Trend Symbols API — signals service
-export const trendSymbolsApi = {
-  getAll: () => signalsApi2.get('/api/trend-symbols/'),
-  add: (symbol: string) => signalsApi2.post('/api/trend-symbols/', { symbol }),
-  remove: (id: number) => signalsApi2.delete(`/api/trend-symbols/${id}`),
 };
 
 // Backtester API — backtester-web service

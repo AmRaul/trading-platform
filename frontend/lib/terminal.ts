@@ -68,6 +68,7 @@ export const terminalApi = {
   candles: (p: { symbol: string; timeframe: string; bars?: number; indicators?: string; source?: 'bybit' | 'bitget' }) =>
     api.get<CandlesResponse>('/api/terminal/candles', { params: p }),
   indicators: () => api.get<Record<string, string>>('/api/terminal/indicators'),
+  screener: () => api.get<ScreenerResponse>('/api/terminal/screener'),
   place: (a: AccountRef, body: OrderPayload) => api.post(`${base(a)}/orders`, body),
   cancel: (a: AccountRef, orderId: string, symbol: string) => api.post(`${base(a)}/orders/${orderId}/cancel`, { symbol }),
   amend: (a: AccountRef, orderId: string, symbol: string, price: number) =>
@@ -97,6 +98,14 @@ export const terminalHistoryApi = {
   journal: (a: AccountRef, limit = 100) =>
     api.get<JournalRow[]>('/api/terminal/journal', { params: { exchange: a.exchange, account_id: a.id, limit } }),
 };
+
+export interface ScreenerRow {
+  symbol: string; last_price: number; avg_candle_pct: number; atr_pct: number | null; change_24h_pct: number;
+  high_24h: number; low_24h: number; range_pct: number | null; turnover_24h: number; turnover_1h: number | null;
+  vol_1h_pct: number | null; open_interest: number; funding_rate: number;
+  regime: 'PUMPING' | 'DUMPING' | 'TURNING' | 'COOLING' | null; volatile: boolean;
+}
+export interface ScreenerResponse { scanned_at_ms: number | null; rows: ScreenerRow[]; universe?: number; error?: string; stale?: boolean }
 
 /** Текст ошибки из ответа API */
 export function apiError(e: unknown): string {

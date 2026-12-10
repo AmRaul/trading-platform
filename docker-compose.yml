@@ -176,13 +176,13 @@ services:
       - backend
 
   backup:
-    # Ежедневный зашифрованный дамп trading_db и signals_db в Telegram-канал + 7 копий на сервере.
+    # Ежедневный зашифрованный дамп trading_db в Telegram-канал + 7 копий на сервере.
     # Ручной запуск: docker exec trading_backup python backup.py now. Восстановление: services/backup/README.md
     image: ${BACKUP_IMAGE:-ghcr.io/amraul/trading-platform-backup:latest}
     container_name: trading_backup
     restart: unless-stopped
     environment:
-      - BACKUP_TARGETS=trading=${DATABASE_URL:-};signals=postgresql://${SIGNALS_DB_USER:-signals}:${SIGNALS_DB_PASSWORD:-signals123}@signals-db:5432/signals_db
+      - BACKUP_TARGETS=trading=${DATABASE_URL:-}
       - BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE:-}
       - BACKUP_HOUR_UTC=3
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
@@ -198,45 +198,6 @@ services:
         tag: "trading_backup"
     depends_on:
       - postgres
-      - signals-db
-
-  signals-db:
-    image: postgres:16-alpine
-    container_name: trading_signals_db
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${SIGNALS_DB_USER:-signals}
-      POSTGRES_PASSWORD: ${SIGNALS_DB_PASSWORD:-signals123}
-      POSTGRES_DB: signals_db
-    volumes:
-      - signals_db_data:/var/lib/postgresql/data
-    networks:
-      - trading_network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U signals -d signals_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  signals:
-    image: ${SIGNALS_IMAGE:-ghcr.io/amraul/trading-platform-signals:latest}
-    container_name: trading_signals
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8020:8020"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://${SIGNALS_DB_USER:-signals}:${SIGNALS_DB_PASSWORD:-signals123}@signals-db:5432/signals_db
-      - BYBIT_TESTNET=${BYBIT_TESTNET:-false}
-      - CORS_ORIGINS=${SIGNALS_CORS_ORIGINS:-http://localhost:3000}
-    networks:
-      - trading_network
-    logging:
-      driver: json-file
-      options:
-        tag: "trading_signals"
-    depends_on:
-      signals-db:
-        condition: service_healthy
 
   price-tracker:
     image: ${PRICE_TRACKER_IMAGE:-ghcr.io/amraul/trading-platform-price-tracker:latest}
@@ -377,6 +338,5 @@ volumes:
   redis_data:
   loki_data:
   grafana_data:
-  signals_db_data:
   backtester_postgres_data:
   backups_data:

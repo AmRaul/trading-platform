@@ -15,6 +15,7 @@ import { useKline } from './useKline';
 import { useOrderbook, walls } from './useOrderbook';
 import type { MarketSource } from './marketFeeds';
 import OrderBook from './OrderBook';
+import ScreenerPanel from './ScreenerPanel';
 
 const TIMEFRAMES = [
   { v: '1', l: '1m' }, { v: '5', l: '5m' }, { v: '15', l: '15m' }, { v: '60', l: '1h' },
@@ -50,6 +51,7 @@ function Terminal() {
   const [view, setView] = useState<'kandle' | 'tv'>('kandle');
   const [accKey, setAccKey] = useState<string | null>(() => load('terminal-account-key', null));
   const [showWalls, setShowWalls] = useState<boolean>(() => load('terminal-walls', true));
+  const [showScreener, setShowScreener] = useState<boolean>(() => load('terminal-screener', true));
   const [tool, setTool] = useState<'none' | 'hline'>('none');
   const [drawings, setDrawings] = useState<number[]>([]);
   const [live, setLive] = useState<Candle | null>(null);
@@ -87,6 +89,7 @@ function Terminal() {
   }, [accounts, accKey]);
   useEffect(() => { if (accKey !== null) save('terminal-account-key', accKey); }, [accKey]);
   useEffect(() => { save('terminal-walls', showWalls); }, [showWalls]);
+  useEffect(() => { save('terminal-screener', showScreener); }, [showScreener]);
   const account = accounts.find(a => accountKey(a) === accKey) ?? null;
   const ref: AccountRef | null = account ? { exchange: account.exchange, id: account.id } : null;
   const caps = account?.capabilities ?? { limit: true, cancel: true, amend: true, partial_close: true };
@@ -292,7 +295,9 @@ function Terminal() {
               className={`px-2 py-0.5 rounded text-xs ${tf === t.v ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>{t.l}</button>
           ))}
         </div>
-        <div className="flex gap-1 ml-auto">
+        <button onClick={() => setShowScreener(!showScreener)} title="волатильные монеты топ-50 Bybit"
+          className={`ml-auto px-2 py-0.5 rounded text-xs ${showScreener ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>Скринер</button>
+        <div className="flex gap-1">
           {(['kandle', 'tv'] as const).map(v => (
             <button key={v} onClick={() => setView(v)}
               className={`px-2 py-0.5 rounded text-xs ${view === v ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>
@@ -330,6 +335,11 @@ function Terminal() {
       )}
 
       <div className="flex flex-col lg:flex-row">
+        {showScreener && (
+          <div className="lg:w-72 h-[40vh] lg:h-auto lg:max-h-[calc(62vh+260px)] border-r border-[#1d292f] bg-[#0b1013] shrink-0">
+            <ScreenerPanel symbol={symbol} onSelect={s => { setSymbol(s); setSymbolInput(s); }} />
+          </div>
+        )}
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="h-[62vh] min-h-[440px] bg-[#0b1013]">
             {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} source={source} /> : candlesQ.data ? (
