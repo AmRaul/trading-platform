@@ -54,7 +54,7 @@ export default function AccountExchangePage() {
           <ArrowLeft size={14} /> Аккаунты
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-          <h1 className="text-3xl font-bold">Счёт {data?.account?.name ?? ''}</h1>
+          <h1 className="text-3xl font-bold">Account {data?.account?.name ?? ''}</h1>
           <div className="flex items-center gap-2">
             {PERIODS.map((d) => (
               <button key={d} onClick={() => setDays(d)}

@@ -14,10 +14,10 @@ const NAV_GROUPS = [
       { href: '/ready-strategies', label: 'Ready Strategies' },
       { href: '/bots', label: 'Bots' },
       { href: '/positions', label: 'Positions' },
-      { href: '/portfolio', label: 'Портфель' },
+      { href: '/portfolio', label: 'Portfolio' },
       { href: '/history', label: 'History' },
-      { href: '/terminal', label: 'Терминал' },
-      { href: '/chart', label: 'График ботов' },
+      { href: '/terminal', label: 'Terminal' },
+      { href: '/chart', label: 'Bot Chart' },
     ],
   },
   {
@@ -33,10 +33,10 @@ const NAV_GROUPS = [
   {
     label: 'Setup',
     links: [
-      { href: '/accounts', label: 'Accounts' },
+      { href: '/accounts', label: 'Cryptorg Accounts' },
       { href: '/bybit-accounts', label: 'Bybit Accounts' },
       { href: '/backtester', label: 'Backtester' },
-      { href: '/settings', label: 'Настройки' },
+      { href: '/settings', label: 'Settings' },
     ],
   },
 ];

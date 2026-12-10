@@ -106,7 +106,7 @@ function ChartPage() {
       <Navbar />
       <div className="max-w-[1600px] mx-auto px-4 py-6 space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-bold mr-2">График ботов</h1>
+          <h1 className="text-2xl font-bold mr-2">Bot Chart</h1>
           <select value={symbol} onChange={e => setSym(e.target.value)}
                   className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm">
             <option value="">монета…</option>

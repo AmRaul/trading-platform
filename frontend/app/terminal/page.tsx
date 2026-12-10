@@ -5,13 +5,15 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Minus, MousePointer2, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
-import type { Candle, OrderPayload, Side, TerminalOrder, TerminalPosition } from '@/lib/terminal';
-import { apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
+import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
+import { accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
 import TerminalChart, { type ChartLine } from './TerminalChart';
 import OrderPanel from './OrderPanel';
 import AccountTabs from './AccountTabs';
 import TradingViewWidget from './TradingViewWidget';
 import { useBybitKline } from './useBybitKline';
+import { useBybitOrderbook, walls } from './useBybitOrderbook';
+import OrderBook from './OrderBook';
 
 const TIMEFRAMES = [
   { v: '1', l: '1m' }, { v: '5', l: '5m' }, { v: '15', l: '15m' }, { v: '60', l: '1h' },
@@ -44,7 +46,8 @@ function Terminal() {
   const [tf, setTf] = useState(() => load('terminal-tf', '15'));
   const [inds, setInds] = useState<string[]>(() => load('terminal-inds', ['ema:20', 'ema:200']));
   const [view, setView] = useState<'kandle' | 'tv'>('kandle');
-  const [accountId, setAccountId] = useState<number | null>(() => load('terminal-account', null));
+  const [accKey, setAccKey] = useState<string | null>(() => load('terminal-account-key', null));
+  const [showWalls, setShowWalls] = useState<boolean>(() => load('terminal-walls', true));
   const [tool, setTool] = useState<'none' | 'hline'>('none');
   const [drawings, setDrawings] = useState<number[]>([]);
   const [live, setLive] = useState<Candle | null>(null);
@@ -76,9 +79,13 @@ function Terminal() {
     queryKey: ['terminal-accounts'], queryFn: async () => (await terminalApi.accounts()).data,
   });
   useEffect(() => {
-    if (accounts.length && !accounts.some(a => a.id === accountId)) setAccountId(accounts[0].id);
-  }, [accounts, accountId]);
-  useEffect(() => { if (accountId !== null) save('terminal-account', accountId); }, [accountId]);
+    if (accounts.length && !accounts.some(a => accountKey(a) === accKey)) setAccKey(accountKey(accounts[0]));
+  }, [accounts, accKey]);
+  useEffect(() => { if (accKey !== null) save('terminal-account-key', accKey); }, [accKey]);
+  useEffect(() => { save('terminal-walls', showWalls); }, [showWalls]);
+  const account = accounts.find(a => accountKey(a) === accKey) ?? null;
+  const ref: AccountRef | null = account ? { exchange: account.exchange, id: account.id } : null;
+  const caps = account?.capabilities ?? { limit: true, cancel: true, amend: true, partial_close: true };
 
   const indSpec = useMemo(() => IND_PRESETS.map(p => p.k).filter(k => inds.includes(k)).join(','), [inds]);
   const candlesQ = useQuery({
@@ -87,16 +94,21 @@ function Terminal() {
     refetchInterval: 60_000, refetchOnWindowFocus: false, retry: 1,
   });
   const stateQ = useQuery({
-    queryKey: ['terminal-state', accountId],
-    queryFn: async () => (await terminalApi.state(accountId!)).data,
-    enabled: accountId !== null, refetchInterval: 5000, retry: 1,
+    queryKey: ['terminal-state', accKey],
+    queryFn: async () => (await terminalApi.state(ref!)).data,
+    enabled: ref !== null, refetchInterval: 5000, retry: 1,
   });
   const state = stateQ.data;
-  const refreshState = () => qc.invalidateQueries({ queryKey: ['terminal-state', accountId] });
+  const refreshState = () => qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
 
   const onBar = useCallback((c: Candle) => setLive(c), []);
   const wsStatus = useBybitKline(view === 'kandle' ? symbol : '', tf, onBar);
+  const book = useBybitOrderbook(view === 'kandle' ? symbol : '');
   const lastPrice = live?.close ?? candlesQ.data?.candles.at(-1)?.close ?? null;
+  // плиты перерисовываются, только когда меняется набор их цен — не на каждое обновление стакана
+  const wallsNow = useMemo(() => (showWalls ? walls(book) : []), [book, showWalls]);
+  const wallKey = wallsNow.map(w => `${w.side}${w.price}`).join(',');
+  const bookWalls = useMemo(() => wallsNow, [wallKey]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const symPositions = (state?.positions ?? []).filter(p => p.symbol === symbol);
   const symOrders = (state?.orders ?? []).filter(o => o.symbol === symbol);
@@ -116,7 +128,11 @@ function Terminal() {
     for (const o of symOrders) {
       if (o.kind || !o.price) continue;
       out.push({ id: `ord:${o.order_id}`, price: o.price, color: o.side === 'Buy' ? '#5fe3bd' : '#f47b69', style: 'dotted',
-        title: `${o.side === 'Buy' ? 'покупка' : 'продажа'} ${o.qty}`, draggable: true });
+        title: `${o.side === 'Buy' ? 'покупка' : 'продажа'} ${o.qty}`, draggable: caps.amend });
+    }
+    for (const w of bookWalls) {
+      out.push({ id: `wall:${w.side}:${w.price}`, price: w.price, color: 'rgba(176,120,225,.8)', style: 'solid',
+        title: `плита ${w.size >= 1000 ? `${(w.size / 1000).toFixed(1)}K` : w.size.toFixed(1)}` });
     }
     if (preview) {
       if (preview.price) out.push({ id: 'pv:price', price: preview.price, color: '#94a3b8', style: 'dotted', title: 'вход' });
@@ -124,19 +140,19 @@ function Terminal() {
       if (preview.tp) out.push({ id: 'pv:tp', price: preview.tp, color: '#22c55e', style: 'dotted', title: 'TP?' });
     }
     return out;
-  }, [state, symbol, preview]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state, symbol, preview, bookWalls, caps.amend]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- действия ----------
 
   const placeOrder = async (o: Omit<OrderPayload, 'client_id'>) => {
-    if (accountId === null) return;
+    if (!ref) return;
     const entry = o.order_type === 'limit' ? o.price! : lastPrice;
     const risk = entry && o.stop_loss ? o.amount_usdt * Math.abs(entry - o.stop_loss) / entry : null;
-    const acc = accounts.find(a => a.id === accountId);
+    const acc = account;
     const ok = await ask({
       title: `${o.side === 'LONG' ? 'Лонг' : 'Шорт'} ${o.symbol} — ${o.order_type === 'market' ? 'по рынку' : `лимит ${fmtPrice(o.price)}`}`,
       rows: [
-        ['Аккаунт', `${acc?.name ?? accountId}${acc?.testnet ? ' (testnet)' : ''}`],
+        ['Аккаунт', `${acc?.exchange === 'cryptorg' ? 'Cryptorg' : 'Bybit'} · ${acc?.name}${acc?.testnet ? ' (testnet)' : ''}`],
         ['Размер', `${o.amount_usdt} USDT · плечо ${o.leverage}x · маржа ${(o.amount_usdt / o.leverage).toFixed(2)} $`],
         ['Цена', o.order_type === 'market' ? `≈ ${fmtPrice(lastPrice)}` : fmtPrice(o.price)],
         ['Стоп', o.stop_loss ? `${fmtPrice(o.stop_loss)}${risk ? ` · риск −${risk.toFixed(2)} $` : ''}` : 'нет'],
@@ -147,14 +163,14 @@ function Terminal() {
     if (!ok) return;
     setBusy(true);
     try {
-      const r = await terminalApi.place(accountId, { ...o, client_id: uid() });
-      notify(`Ордер принят биржей: ${r.data.qty} ${o.symbol}`, true);
+      const r = await terminalApi.place(ref, { ...o, client_id: uid() });
+      notify(r.data.qty ? `Ордер исполнен/принят: ${r.data.qty} ${o.symbol}` : 'Ордер принят', true);
       refreshState();
     } catch (e) { notify(apiError(e), false); } finally { setBusy(false); }
   };
 
   const closePos = async (p: TerminalPosition, fraction: number) => {
-    if (accountId === null) return;
+    if (!ref) return;
     const ok = await ask({
       title: `Закрыть ${fraction === 1 ? 'позицию' : `${fraction * 100}% позиции`} ${p.symbol} ${p.side}`,
       rows: [['Размер', `${p.size}`], ['PnL сейчас', `${fmtUsd(p.unrealized_pnl, true)} $`], ['Как', 'по рынку, только уменьшение']],
@@ -162,26 +178,26 @@ function Terminal() {
     });
     if (!ok) return;
     try {
-      await terminalApi.close(accountId, { symbol: p.symbol, side: p.side, fraction });
+      await terminalApi.close(ref, { symbol: p.symbol, side: p.side, fraction });
       notify('Закрытие отправлено', true);
       refreshState();
     } catch (e) { notify(apiError(e), false); }
   };
 
   const cancelOrder = async (o: TerminalOrder) => {
-    if (accountId === null) return;
+    if (!ref) return;
     try {
-      await terminalApi.cancel(accountId, o.order_id, o.symbol);
+      await terminalApi.cancel(ref, o.order_id, o.symbol);
       notify('Ордер отменён', true);
       refreshState();
     } catch (e) { notify(apiError(e), false); }
   };
 
   const saveStops = async () => {
-    if (!stopsEdit || accountId === null) return;
+    if (!stopsEdit || !ref) return;
     const parse = (s: string) => (s.trim() === '' ? 0 : Number(s.replace(',', '.')));
     try {
-      await terminalApi.stops(accountId, { symbol: stopsEdit.p.symbol, side: stopsEdit.p.side,
+      await terminalApi.stops(ref, { symbol: stopsEdit.p.symbol, side: stopsEdit.p.side,
         stop_loss: parse(stopsEdit.sl), take_profit: parse(stopsEdit.tp) });
       notify('SL/TP обновлены', true);
       setStopsEdit(null);
@@ -191,29 +207,30 @@ function Terminal() {
 
   /** Перетащили линию на графике: SL/TP позиции или лимитный ордер */
   const onLineDrop = async (id: string, price: number): Promise<boolean> => {
-    if (accountId === null) return false;
-    const [kind, ref] = id.split(':');
+    if (!ref) return false;
+    const acc = ref;
+    const [kind, target] = id.split(':');
     if (kind === 'sl' || kind === 'tp') {
-      const p = symPositions.find(x => x.side === ref);
+      const p = symPositions.find(x => x.side === target);
       if (!p) return false;
       const ok = await ask({ title: `Перенести ${kind === 'sl' ? 'стоп' : 'тейк'} ${p.symbol} ${p.side}`,
         rows: [['Было', fmtPrice(kind === 'sl' ? p.stop_loss : p.take_profit)], ['Станет', fmtPrice(price)]], ok: 'Перенести' });
       if (!ok) return false;
       try {
-        await terminalApi.stops(accountId, { symbol: p.symbol, side: p.side, ...(kind === 'sl' ? { stop_loss: price } : { take_profit: price }) });
+        await terminalApi.stops(acc, { symbol: p.symbol, side: p.side, ...(kind === 'sl' ? { stop_loss: price } : { take_profit: price }) });
         notify('Перенесено', true);
         refreshState();
         return true;
       } catch (e) { notify(apiError(e), false); return false; }
     }
     if (kind === 'ord') {
-      const o = symOrders.find(x => x.order_id === ref);
+      const o = symOrders.find(x => x.order_id === target);
       if (!o) return false;
       const ok = await ask({ title: `Перенести лимитный ордер ${o.symbol}`,
         rows: [['Было', fmtPrice(o.price)], ['Станет', fmtPrice(price)]], ok: 'Перенести' });
       if (!ok) return false;
       try {
-        await terminalApi.amend(accountId, o.order_id, o.symbol, price);
+        await terminalApi.amend(acc, o.order_id, o.symbol, price);
         notify('Ордер перенесён', true);
         refreshState();
         return true;
@@ -256,10 +273,14 @@ function Terminal() {
             </button>
           ))}
         </div>
-        <select value={accountId ?? ''} onChange={e => setAccountId(Number(e.target.value))}
+        <select value={accKey ?? ''} onChange={e => setAccKey(e.target.value)}
           className="bg-[#10181c] border border-[#1d292f] rounded px-2 py-1 text-xs">
-          {accounts.length === 0 && <option value="">нет аккаунтов Bybit</option>}
-          {accounts.map(a => <option key={a.id} value={a.id}>Bybit · {a.name}{a.testnet ? ' (testnet)' : ''}</option>)}
+          {accounts.length === 0 && <option value="">нет аккаунтов</option>}
+          {accounts.map(a => (
+            <option key={accountKey(a)} value={accountKey(a)}>
+              {a.exchange === 'cryptorg' ? 'Cryptorg' : 'Bybit'} · {a.name}{a.testnet ? ' (testnet)' : ''}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -274,6 +295,9 @@ function Terminal() {
             <button key={p.k} onClick={() => setInds(inds.includes(p.k) ? inds.filter(x => x !== p.k) : [...inds, p.k])}
               className={`px-2 py-0.5 rounded ${inds.includes(p.k) ? 'bg-[#0c2523] text-[#5fe3bd]' : 'text-gray-400 hover:text-white'}`}>{p.l}</button>
           ))}
+          <button onClick={() => setShowWalls(!showWalls)}
+            className={`px-2 py-0.5 rounded ml-2 ${showWalls ? 'bg-[#1f1530] text-[#d6b4f5]' : 'text-gray-400 hover:text-white'}`}
+            title="крупные заявки стакана линиями на графике">Плиты</button>
           <span className="ml-auto text-gray-500">Shift+клик — цена в лимит · линии SL/TP и ордеров тянутся мышью</span>
         </div>
       )}
@@ -295,13 +319,18 @@ function Terminal() {
             )}
           </div>
           <div className="border-t border-[#1d292f] bg-[#0b1013]">
-            <AccountTabs state={state} onSelectSymbol={s => { setSymbol(s); setSymbolInput(s); }}
+            <AccountTabs state={state} caps={caps} onSelectSymbol={s => { setSymbol(s); setSymbolInput(s); }}
               onClose={closePos} onEditStops={p => setStopsEdit({ p, sl: p.stop_loss ? String(p.stop_loss) : '', tp: p.take_profit ? String(p.take_profit) : '' })}
               onCancel={cancelOrder} />
             {stateQ.error && <div className="px-3 py-2 text-xs text-red-400">{apiError(stateQ.error)}</div>}
           </div>
         </div>
 
+        {view === 'kandle' && (
+          <div className="lg:w-56 border-l border-[#1d292f] bg-[#0b1013] py-1">
+            <OrderBook book={book} onPick={p => setPicked({ price: p, n: Date.now() })} />
+          </div>
+        )}
         <aside className="lg:w-80 border-l border-[#1d292f] bg-[#0b1013] p-3 flex flex-col gap-4">
           <div className="text-xs font-mono space-y-0.5">
             <div className="flex justify-between"><span className="text-gray-500">Капитал</span><span>{fmtUsd(bal?.equity)} $</span></div>
@@ -311,11 +340,17 @@ function Terminal() {
             {state?.balance_error && <div className="text-red-400">{state.balance_error}</div>}
           </div>
           {accounts.length === 0 ? (
-            <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ Bybit с правом торговли (без вывода) в разделе Bybit Accounts.
-              Для пробы — ключ testnet.</div>
+            <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ Bybit с правом торговли (без вывода) в разделе Bybit Accounts
+              или аккаунт Cryptorg в Accounts. Для пробы — ключ testnet Bybit.</div>
           ) : (
-            <OrderPanel symbol={symbol} lastPrice={lastPrice} available={bal?.available ?? null} pickedPrice={picked}
-              blockedSides={blockedSides} disabled={busy || accountId === null} onSubmit={placeOrder} onPreview={setPreview} />
+            <>
+              {account?.warning && <div className="text-xs text-amber-400">{account.warning}</div>}
+              {account?.exchange === 'cryptorg' && (
+                <div className="text-[11px] text-gray-500">Cryptorg: только по рынку, закрытие целиком; SL/TP уходят в % от цены.</div>
+              )}
+              <OrderPanel symbol={symbol} lastPrice={lastPrice} available={bal?.available ?? null} pickedPrice={picked}
+                allowLimit={caps.limit} blockedSides={blockedSides} disabled={busy || !ref} onSubmit={placeOrder} onPreview={setPreview} />
+            </>
           )}
           {toast && (
             <div className={`text-xs rounded p-2 ${toast.ok ? 'bg-[#0c2523] text-[#5fe3bd]' : 'bg-[#28161a] text-[#f47b69]'}`}>{toast.text}</div>

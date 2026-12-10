@@ -205,7 +205,7 @@ export default function BotsPage() {
 
       <div className="max-w-7xl mx-auto px-3 py-4">
         <div className="flex items-center justify-between mb-4">
-          <h1 className="text-xl font-bold">Боты</h1>
+          <h1 className="text-xl font-bold">Bots</h1>
           <button
             onClick={() => setShowCreateModal(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 rounded text-sm"

@@ -35,7 +35,7 @@ export default function ReadyStrategiesPage() {
       {authed === false ? <PublicHeader /> : <Navbar />}
 
       <div className="max-w-7xl mx-auto px-4 py-8">
-        <h1 className="text-3xl font-bold mb-2">Готовые стратегии</h1>
+        <h1 className="text-3xl font-bold mb-2">Ready Strategies</h1>
         <p className="text-gray-400 mb-8">
           Проверенные стратегии с бэктестом на истории. Изучите правила и результаты, затем запустите на своём аккаунте.
         </p>

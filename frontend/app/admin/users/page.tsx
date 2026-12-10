@@ -89,7 +89,7 @@ export default function AdminUsersPage() {
       <div className="max-w-7xl mx-auto px-4 py-8">
         <div className="flex items-center justify-between mb-6">
           <h1 className="text-3xl font-bold">
-            Пользователи
+            Users
             {pending > 0 && <span className="ml-3 text-base text-yellow-400">заявок: {pending}</span>}
           </h1>
           <Link href="/admin" className="text-sm text-gray-400 hover:text-gray-200">← Admin</Link>

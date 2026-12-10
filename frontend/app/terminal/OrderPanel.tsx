@@ -9,6 +9,7 @@ interface Props {
   lastPrice: number | null;
   available: number | null;
   pickedPrice: { price: number; n: number } | null;
+  allowLimit: boolean;
   blockedSides: Side[];          // стороны, которые ведёт бот — ордер не пройдёт
   disabled: boolean;
   onSubmit: (o: Omit<OrderPayload, 'client_id'>) => void;
@@ -21,7 +22,7 @@ const num = (s: string) => {
   return s.trim() && isFinite(v) && v > 0 ? v : null;
 };
 
-export default function OrderPanel({ symbol, lastPrice, available, pickedPrice, blockedSides, disabled, onSubmit, onPreview }: Props) {
+export default function OrderPanel({ symbol, lastPrice, available, pickedPrice, allowLimit, blockedSides, disabled, onSubmit, onPreview }: Props) {
   const [type, setType] = useState<'market' | 'limit'>('market');
   const [price, setPrice] = useState('');
   const [amount, setAmount] = useState('100');
@@ -31,11 +32,12 @@ export default function OrderPanel({ symbol, lastPrice, available, pickedPrice, 
   const [stopsIn, setStopsIn] = useState<'price' | 'pct'>('price');
 
   // Shift+клик по графику: цена в лимит; если ордер по рынку — переключаем на лимит
+  useEffect(() => { if (!allowLimit) setType('market'); }, [allowLimit]);
   useEffect(() => {
-    if (!pickedPrice) return;
+    if (!pickedPrice || !allowLimit) return;
     setType('limit');
     setPrice(fmtPrice(pickedPrice.price));
-  }, [pickedPrice]);
+  }, [pickedPrice]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setPrice(''); setSl(''); setTp(''); }, [symbol]);
 
@@ -94,8 +96,9 @@ export default function OrderPanel({ symbol, lastPrice, available, pickedPrice, 
     <div className="flex flex-col gap-3 text-sm">
       <div className="grid grid-cols-2 gap-1 bg-[#10181c] rounded p-1">
         {(['market', 'limit'] as const).map(t => (
-          <button key={t} onClick={() => setType(t)}
-            className={`py-1 rounded ${type === t ? 'bg-[#1c2a30] text-white' : 'text-gray-400'}`}>
+          <button key={t} onClick={() => setType(t)} disabled={t === 'limit' && !allowLimit}
+            title={t === 'limit' && !allowLimit ? 'площадка не принимает лимитные ордера' : undefined}
+            className={`py-1 rounded disabled:opacity-30 ${type === t ? 'bg-[#1c2a30] text-white' : 'text-gray-400'}`}>
             {t === 'market' ? 'По рынку' : 'Лимит'}
           </button>
         ))}
