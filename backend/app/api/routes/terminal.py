@@ -1,5 +1,6 @@
 """
-Терминал: ручная торговля без бота на счетах пользователя (Bybit по API-ключу, Cryptorg вебхуком)
+Терминал: ручная торговля без бота на счетах пользователя (Bybit по API-ключу, Cryptorg вебхуком,
+Bitget через ccxt — таблица exchange_accounts)
 + свечи с индикаторами для графика. Адрес счёта — /{exchange}/{account_id}: у Bybit и Cryptorg
 свои таблицы аккаунтов. Что умеет площадка (лимиты, отмена, перенос, частичное закрытие) —
 capabilities в /accounts.
@@ -24,19 +25,21 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.bybit_market_data import BybitMarketDataAdapter
+from app.adapters.bitget_terminal import BitgetTerminalAdapter
 from app.adapters.bybit_terminal import BybitTerminalAdapter
 from app.adapters.cryptorg_executor import CryptorgExecutorAdapter
 from app.adapters.cryptorg_terminal import CAPABILITIES as CRYPTORG_CAPS, CryptorgTerminalAdapter
 from app.adapters.executor_factory import cryptorg_reader
 from app.api.deps import get_current_user
 from app.core.database import get_db
-from app.core.encryption import decrypt
+from app.core.encryption import decrypt, encrypt
 from app.domain.indicators.standard import INDICATORS, compute
 from app.domain.signals.chart_series import INTERVAL_MS
 from app.domain.terminal.orders import OrderRequest, validate_stops
 from app.models import Bot, Position, TerminalAction, User
 from app.models.bybit_account import BybitAccount
 from app.models.cryptorg_account import CryptorgAccount
+from app.models.exchange_account import ExchangeAccount
 from app.services.cryptorg import get_cryptorg_client
 
 logger = logging.getLogger(__name__)
@@ -48,12 +51,22 @@ WARMUP_BARS = 1000
 STATE_TIMEOUT_SEC = 20
 
 
-EXCHANGES = {"bybit": BybitAccount, "cryptorg": CryptorgAccount}
+EXCHANGES = {"bybit": BybitAccount, "cryptorg": CryptorgAccount, "bitget": ExchangeAccount}
+CCXT_EXCHANGES = {"bitget"}  # без ботов: защита позиций ботов к ним не применяется
 BYBIT_CAPS = {"limit": True, "cancel": True, "amend": True, "partial_close": True}
+_ccxt_cache: dict = {}  # (биржа, id счёта, ключ) → адаптер: ccxt-клиент держит соединения и рынки
 
 
 def terminal_for(exchange: str, account):
     """Отдельная функция — подменяется в тестах."""
+    if exchange == "bitget":
+        key = (exchange, account.id, account.api_key, account.api_secret, account.passphrase)
+        if key not in _ccxt_cache:
+            for k in [k for k in _ccxt_cache if k[:2] == key[:2]]:  # ключ сменили — старый клиент закрыть
+                asyncio.ensure_future(_ccxt_cache.pop(k).aclose())
+            _ccxt_cache[key] = BitgetTerminalAdapter(decrypt(account.api_key), decrypt(account.api_secret),
+                                                     decrypt(account.passphrase or ""))
+        return _ccxt_cache[key]
     if exchange == "bybit":
         return BybitTerminalAdapter(api_key=decrypt(account.api_key), api_secret=decrypt(account.api_secret),
                                     testnet=account.testnet)
@@ -67,9 +80,11 @@ def terminal_for(exchange: str, account):
 async def _account(db: AsyncSession, user: User, exchange: str, account_id: int):
     model = EXCHANGES.get(exchange)
     if model is None:
-        raise HTTPException(status_code=404, detail="Биржа: bybit или cryptorg")
-    acc = (await db.execute(select(model).where(model.id == account_id,
-                                                model.user_id == user.id))).scalar_one_or_none()
+        raise HTTPException(status_code=404, detail="Биржа: bybit, cryptorg или bitget")
+    q = select(model).where(model.id == account_id, model.user_id == user.id)
+    if exchange in CCXT_EXCHANGES:
+        q = q.where(ExchangeAccount.exchange == exchange)
+    acc = (await db.execute(q)).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=404, detail="Аккаунт не найден")
     return acc
@@ -82,6 +97,8 @@ def _account_col(exchange: str):
 async def bot_guard(db: AsyncSession, user: User, exchange: str, account_id: int, symbol: str,
                     side: str) -> Optional[Bot]:
     """Бот, который ведёт эту монету и сторону на этом аккаунте: активен или держит открытую позицию."""
+    if exchange in CCXT_EXCHANGES:
+        return None
     sides = [side, "NEUTRAL"]  # straddle держит обе стороны
     bots = (await db.execute(select(Bot).where(
         Bot.user_id == user.id, Bot.exchange == exchange, _account_col(exchange) == account_id,
@@ -180,7 +197,58 @@ async def accounts(db: AsyncSession = Depends(get_db), current_user: User = Depe
             "warning": None} for a in bybit]
     out += [{"id": a.id, "name": a.name, "exchange": "cryptorg", "testnet": False, "capabilities": CRYPTORG_CAPS,
              "warning": None if a.api_key else "нет ключа Bybit «только чтение» — счёт не виден"} for a in cryptorg]
+    ccxt_accs = (await db.execute(select(ExchangeAccount).where(ExchangeAccount.user_id == current_user.id)
+                                  .order_by(ExchangeAccount.id))).scalars().all()
+    out += [{"id": a.id, "name": a.name, "exchange": a.exchange, "testnet": False,
+             "capabilities": BitgetTerminalAdapter.capabilities, "warning": None} for a in ccxt_accs]
     return out
+
+
+class ExchangeAccountIn(BaseModel):
+    exchange: str = "bitget"
+    name: str = Field(..., min_length=1, max_length=60)
+    api_key: str = Field(..., min_length=4)
+    api_secret: str = Field(..., min_length=4)
+    passphrase: str = Field(..., min_length=1)
+
+
+@router.post("/accounts")
+async def add_account(body: ExchangeAccountIn, db: AsyncSession = Depends(get_db),
+                      current_user: User = Depends(get_current_user)):
+    """Подключить счёт Bitget: ключ проверяется запросом баланса, хранится зашифрованным."""
+    if body.exchange not in CCXT_EXCHANGES:
+        raise HTTPException(status_code=400, detail="через эту форму подключается только Bitget")
+    probe = BitgetTerminalAdapter(body.api_key.strip(), body.api_secret.strip(), body.passphrase.strip())
+    try:
+        check = await asyncio.wait_for(probe.check_key(), 30)
+    except asyncio.TimeoutError:
+        check = {"ok": False, "error": "Bitget не ответил"}
+    finally:
+        await probe.aclose()
+    if not check["ok"]:
+        raise HTTPException(status_code=400, detail=f"ключ не работает: {check.get('error')}")
+    acc = ExchangeAccount(user_id=current_user.id, exchange=body.exchange, name=body.name.strip(),
+                          api_key=encrypt(body.api_key.strip()), api_secret=encrypt(body.api_secret.strip()),
+                          passphrase=encrypt(body.passphrase.strip()))
+    db.add(acc)
+    await db.commit()
+    await db.refresh(acc)
+    logger.info("terminal user=%s added %s account %s", current_user.id, acc.exchange, acc.id)
+    return {"id": acc.id, "name": acc.name, "exchange": acc.exchange, "equity": check.get("equity")}
+
+
+@router.delete("/accounts/{exchange}/{account_id}")
+async def delete_account(exchange: str, account_id: int, db: AsyncSession = Depends(get_db),
+                         current_user: User = Depends(get_current_user)):
+    """Удалить счёт Bitget из kandle (ключ на бирже — удалить там же)."""
+    if exchange not in CCXT_EXCHANGES:
+        raise HTTPException(status_code=400, detail="Bybit и Cryptorg удаляются в своих разделах")
+    acc = await _account(db, current_user, exchange, account_id)
+    for k in [k for k in _ccxt_cache if k[:2] == (exchange, acc.id)]:
+        await _ccxt_cache.pop(k).aclose()
+    await db.delete(acc)
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/{exchange}/{account_id}/state")
@@ -193,10 +261,10 @@ async def state(exchange: str, account_id: int, db: AsyncSession = Depends(get_d
         bal, pos, orders = await asyncio.wait_for(
             asyncio.gather(ex.wallet_balance(), ex.open_positions(), ex.open_orders()), STATE_TIMEOUT_SEC)
     except asyncio.TimeoutError:
-        raise HTTPException(status_code=504, detail="Bybit не ответил")
+        raise HTTPException(status_code=504, detail="биржа не ответила")
     if not pos.get("ok"):
         raise HTTPException(status_code=502, detail=pos.get("error") or "биржа не отдала позиции")
-    bots = (await db.execute(select(Bot).where(
+    bots = [] if exchange in CCXT_EXCHANGES else (await db.execute(select(Bot).where(
         Bot.user_id == current_user.id, Bot.exchange == exchange, _account_col(exchange) == account_id,
         or_(Bot.is_active == True, Bot.id.in_(select(Position.bot_id).where(Position.is_open == True))),  # noqa: E712
     ))).scalars().all()
@@ -349,10 +417,10 @@ async def journal_list(exchange: Optional[str] = None, account_id: Optional[int]
 @router.get("/{exchange}/{account_id}/history")
 async def history(exchange: str, account_id: int, days: int = Query(7, ge=1, le=90),
                   db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Закрытые сделки счёта с биржи (Bybit closed-pnl): и ручные, и ботов. Только чтение."""
+    """Закрытые сделки счёта с биржи (Bybit closed-pnl, Bitget history-position): и ручные, и ботов."""
     acc = await _account(db, current_user, exchange, account_id)
     ex = terminal_for(exchange, acc)
-    reader = ex if exchange == "bybit" else getattr(ex, "_reader", None)
+    reader = getattr(ex, "_reader", None) if exchange == "cryptorg" else ex
     if reader is None:
         raise HTTPException(status_code=400, detail="нет ключа чтения счёта — история недоступна")
     try:

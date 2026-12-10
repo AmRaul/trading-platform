@@ -6,7 +6,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Minus, MousePointer2, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
-import { accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
+import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
+import ConnectExchange from './ConnectExchange';
 import TerminalChart, { type ChartLine } from './TerminalChart';
 import OrderPanel from './OrderPanel';
 import AccountTabs from './AccountTabs';
@@ -59,6 +60,7 @@ function Terminal() {
   const [closeLimit, setCloseLimit] = useState<CloseLimit | null>(null);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (text: string, ok: boolean) => {
@@ -158,7 +160,7 @@ function Terminal() {
     const ok = await ask({
       title: `${o.side === 'LONG' ? 'Лонг' : 'Шорт'} ${o.symbol} — ${o.order_type === 'market' ? 'по рынку' : `лимит ${fmtPrice(o.price)}`}`,
       rows: [
-        ['Аккаунт', `${acc?.exchange === 'cryptorg' ? 'Cryptorg' : 'Bybit'} · ${acc?.name}${acc?.testnet ? ' (testnet)' : ''}`],
+        ['Аккаунт', `${acc ? EXCHANGE_NAME[acc.exchange] : ''} · ${acc?.name}${acc?.testnet ? ' (testnet)' : ''}`],
         ['Размер', `${o.amount_usdt} USDT · плечо ${o.leverage}x · маржа ${(o.amount_usdt / o.leverage).toFixed(2)} $`],
         ['Цена', o.order_type === 'market' ? `≈ ${fmtPrice(lastPrice)}` : fmtPrice(o.price)],
         ['Стоп', o.stop_loss ? `${fmtPrice(o.stop_loss)}${risk ? ` · риск −${risk.toFixed(2)} $` : ''}` : 'нет'],
@@ -301,10 +303,12 @@ function Terminal() {
           {accounts.length === 0 && <option value="">нет аккаунтов</option>}
           {accounts.map(a => (
             <option key={accountKey(a)} value={accountKey(a)}>
-              {a.exchange === 'cryptorg' ? 'Cryptorg' : 'Bybit'} · {a.name}{a.testnet ? ' (testnet)' : ''}
+              {EXCHANGE_NAME[a.exchange]} · {a.name}{a.testnet ? ' (testnet)' : ''}
             </option>
           ))}
         </select>
+        <button onClick={() => setConnectOpen(true)} title="подключить счёт Bitget"
+          className="px-2 py-1 rounded text-xs border border-[#1d292f] text-gray-300 hover:text-white">+ Bitget</button>
       </div>
 
       {view === 'kandle' && (
@@ -365,10 +369,13 @@ function Terminal() {
           </div>
           {accounts.length === 0 ? (
             <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ Bybit с правом торговли (без вывода) в разделе Bybit Accounts
-              или аккаунт Cryptorg в Accounts. Для пробы — ключ testnet Bybit.</div>
+              или аккаунт Cryptorg в Accounts, или подключите Bitget кнопкой «+ Bitget». Для пробы — ключ testnet Bybit.</div>
           ) : (
             <>
               {account?.warning && <div className="text-xs text-amber-400">{account.warning}</div>}
+              {account?.exchange === 'bitget' && (
+                <div className="text-[11px] text-gray-500">Bitget: график и стакан — с Bybit (цены почти совпадают), ордера — на Bitget.</div>
+              )}
               {account?.exchange === 'cryptorg' && (
                 <div className="text-[11px] text-gray-500">Cryptorg: только по рынку, закрытие целиком; SL/TP уходят в % от цены.</div>
               )}
@@ -381,6 +388,13 @@ function Terminal() {
           )}
         </aside>
       </div>
+
+      {connectOpen && (
+        <ConnectExchange accounts={accounts} onClose={() => setConnectOpen(false)} onChanged={key => {
+          qc.invalidateQueries({ queryKey: ['terminal-accounts'] });
+          if (key) setAccKey(key);
+        }} />
+      )}
 
       {confirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => { confirm.resolve(false); setConfirm(null); }}>
