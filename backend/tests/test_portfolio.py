@@ -69,11 +69,13 @@ def _hit(symbol, side, size, avg, sl=None):
 
 
 def test_paper_rows_pnl_by_mark_and_side():
-    bots = {(None, "ETHUSDT", "LONG"): _hit("ETHUSDT", "LONG", 2, 100, sl=90),
-            (None, "SOLUSDT", "SHORT"): _hit("SOLUSDT", "SHORT", 10, 50),
+    """total_size бота — объём в USDT: 200 USDT по 100 = 2 ETH; +10% цены = +20 USDT."""
+    bots = {(None, "ETHUSDT", "LONG"): _hit("ETHUSDT", "LONG", 200, 100, sl=90),
+            (None, "SOLUSDT", "SHORT"): _hit("SOLUSDT", "SHORT", 500, 50),
             (None, "XRPUSDT", "LONG"): _hit("XRPUSDT", "LONG", 0, 1)}  # закрытая по размеру — пропускается
     rows = paper_rows(bots, {"ETHUSDT": 110.0})
     eth, sol = rows
+    assert eth["size"] == 2 and eth["value_usdt"] == 220.0
     assert eth["unrealized_pnl"] == 20.0 and eth["stop_loss"] == 90 and eth["forward_test"] == "donchian/long"
     assert sol["mark_price"] is None and sol["unrealized_pnl"] is None and sol["value_usdt"] == 500.0
     assert len(rows) == 2

@@ -78,13 +78,15 @@ def paper_rows(bots: Dict, marks: Dict[str, float]) -> List[Dict]:
     rows = []
     for (_, symbol, side), hit in bots.items():
         p = hit["position"]
-        size, avg = float(p.total_size or 0), float(p.average_price or 0)
-        if size <= 0:
+        # total_size у бота — объём позиции в USDT по средней цене, не количество монет
+        notional, avg = float(p.total_size or 0), float(p.average_price or 0)
+        if notional <= 0 or avg <= 0:
             continue
+        qty = notional / avg
         mark = marks.get(symbol)
-        upl = None if mark is None else round((mark - avg) * size * (1 if side == "LONG" else -1), 2)
-        rows.append({"symbol": symbol, "side": side, "size": size, "avg_price": avg, "mark_price": mark,
-                     "value_usdt": round(size * (mark or avg), 2), "unrealized_pnl": upl,
+        upl = None if mark is None else round(qty * (mark - avg) * (1 if side == "LONG" else -1), 2)
+        rows.append({"symbol": symbol, "side": side, "size": qty, "avg_price": avg, "mark_price": mark,
+                     "value_usdt": round(qty * (mark or avg), 2), "unrealized_pnl": upl,
                      "stop_loss": p.trailing_sl or p.current_sl, "leverage": None,
                      "forward_test": hit["bot"].forward_test,
                      "bot": {"bot_id": hit["bot_id"], "name": hit["name"]}})
