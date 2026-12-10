@@ -16,7 +16,8 @@ const NAV_GROUPS = [
       { href: '/positions', label: 'Positions' },
       { href: '/portfolio', label: 'Портфель' },
       { href: '/history', label: 'History' },
-      { href: '/chart', label: 'График' },
+      { href: '/terminal', label: 'Терминал' },
+      { href: '/chart', label: 'График ботов' },
     ],
   },
   {

@@ -1,0 +1,267 @@
+'use client';
+
+import { useEffect, useRef } from 'react';
+import type { IChartApi, IPriceLine, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
+import type { Candle, CandlesResponse } from '@/lib/terminal';
+
+export interface ChartLine {
+  id: string;
+  price: number;
+  color: string;
+  title: string;
+  style?: 'solid' | 'dashed' | 'dotted';
+  /** перетаскивается мышью; отпускание → onLineDrop (позиции, ордера) */
+  draggable?: boolean;
+}
+
+interface Props {
+  data: CandlesResponse;
+  live: Candle | null;
+  lines: ChartLine[];
+  drawings: number[];
+  tool: 'none' | 'hline';
+  onAddDrawing: (price: number) => void;
+  onRemoveDrawing: (index: number) => void;
+  onMoveDrawing: (index: number, price: number) => void;
+  /** true — изменение принято (подтверждено и отправлено); false — линия вернётся назад */
+  onLineDrop: (id: string, price: number) => Promise<boolean>;
+  /** Shift+клик — цена в панель ордера */
+  onPickPrice: (price: number) => void;
+}
+
+const PALETTE = ['#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#facc15', '#fb7185', '#60a5fa'];
+const UP = '#26a69a';
+const DOWN = '#ef5350';
+const GRAB_PX = 6;
+
+function precisionOf(price: number) {
+  return price >= 1000 ? 2 : price >= 10 ? 3 : price >= 1 ? 4 : price >= 0.01 ? 5 : 8;
+}
+
+export default function TerminalChart(props: Props) {
+  const { data, live, lines, drawings, tool } = props;
+  const box = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candlesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const volRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const indRef = useRef<Map<string, ISeriesApi<'Line'>>>(new Map());
+  const lcRef = useRef<typeof import('lightweight-charts') | null>(null);
+  const priceLinesRef = useRef<{ spec: ChartLine; line: IPriceLine }[]>([]);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const indSpec = data.indicators.map(l => `${l.key}@${l.pane}`).join(',');
+  const chartKey = `${data.symbol}|${data.timeframe}|${indSpec}`;
+  const ready = useRef<string>('');
+
+  // График создаётся заново только при смене монеты, ТФ или набора индикаторов — масштаб не сбрасывается
+  useEffect(() => {
+    let disposed = false;
+    let chart: IChartApi | null = null;
+    (async () => {
+      const lc = await import('lightweight-charts');
+      if (disposed || !box.current) return;
+      lcRef.current = lc;
+      chart = lc.createChart(box.current, {
+        layout: { background: { color: '#0b1013' }, textColor: '#a3b3b9', fontSize: 11,
+          panes: { separatorColor: '#1d292f' } },
+        grid: { vertLines: { color: '#131c20' }, horzLines: { color: '#131c20' } },
+        timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#1d292f', rightOffset: 8 },
+        rightPriceScale: { borderColor: '#1d292f' },
+        crosshair: { mode: lc.CrosshairMode.Normal },
+        autoSize: true,
+      });
+      chartRef.current = chart;
+      const last = data.candles[data.candles.length - 1]?.close ?? 1;
+      const prec = precisionOf(last);
+      const candles = chart.addSeries(lc.CandlestickSeries, {
+        upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
+        priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
+      });
+      candlesRef.current = candles;
+      const vol = chart.addSeries(lc.HistogramSeries, {
+        priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
+      });
+      chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      volRef.current = vol;
+
+      const panes = Array.from(new Set(data.indicators.map(l => l.pane).filter(p => p !== 'price')));
+      const map = new Map<string, ISeriesApi<'Line'>>();
+      data.indicators.forEach((l, i) => {
+        const paneIndex = l.pane === 'price' ? 0 : panes.indexOf(l.pane) + 1;
+        const s = chart!.addSeries(lc.LineSeries, {
+          color: l.color ?? PALETTE[i % PALETTE.length], lineWidth: 1,
+          lineStyle: l.key.endsWith(':upband1') || l.key.endsWith(':loband1') ? lc.LineStyle.Dotted : lc.LineStyle.Solid,
+          priceLineVisible: false, lastValueVisible: paneIndex > 0, crosshairMarkerVisible: false,
+          title: paneIndex > 0 ? l.name : '',
+          priceFormat: paneIndex > 0 ? { type: 'price', precision: 2, minMove: 0.01 }
+            : { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
+        }, paneIndex);
+        map.set(l.key, s);
+      });
+      chart.panes().forEach((p, i) => { if (i > 0) p.setHeight(110); });
+      indRef.current = map;
+      ready.current = '';
+      setAll();
+      chart.timeScale().scrollToRealTime();
+      drawLines();
+    })();
+    return () => {
+      disposed = true;
+      chart?.remove();
+      chartRef.current = null;
+      candlesRef.current = null;
+      volRef.current = null;
+      indRef.current = new Map();
+      priceLinesRef.current = [];
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chartKey]);
+
+  function setAll() {
+    const d = propsRef.current.data;
+    const c = candlesRef.current;
+    if (!c || !volRef.current) return;
+    c.setData(d.candles.map(k => ({ ...k, time: k.time as UTCTimestamp })));
+    volRef.current.setData(d.candles.map(k => ({
+      time: k.time as UTCTimestamp, value: k.volume, color: k.close >= k.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
+    })));
+    for (const l of d.indicators) {
+      indRef.current.get(l.key)?.setData(l.points.map(p => ({ time: p.time as UTCTimestamp, value: p.value })));
+    }
+  }
+
+  // обновление данных (раз в минуту) — без пересоздания графика
+  useEffect(() => { setAll(); }, [data]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // живая свеча из WebSocket
+  useEffect(() => {
+    const c = candlesRef.current;
+    if (!live || !c) return;
+    const lastBar = propsRef.current.data.candles[propsRef.current.data.candles.length - 1];
+    if (lastBar && live.time < lastBar.time) return;
+    try {
+      c.update({ ...live, time: live.time as UTCTimestamp });
+      volRef.current?.update({
+        time: live.time as UTCTimestamp, value: live.volume,
+        color: live.close >= live.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
+      });
+    } catch { /* бар старее последнего — пропускаем */ }
+  }, [live]);
+
+  function allLines(): ChartLine[] {
+    const p = propsRef.current;
+    return [
+      ...p.lines,
+      ...p.drawings.map((price, i) => ({
+        id: `draw:${i}`, price, color: '#d6b4f5', title: '', style: 'solid' as const, draggable: true,
+      })),
+    ];
+  }
+
+  function drawLines() {
+    const c = candlesRef.current;
+    const lc = lcRef.current;
+    if (!c || !lc) return;
+    for (const { line } of priceLinesRef.current) c.removePriceLine(line);
+    priceLinesRef.current = allLines().filter(s => isFinite(s.price) && s.price > 0).map(spec => ({
+      spec,
+      line: c.createPriceLine({
+        price: spec.price, color: spec.color, lineWidth: spec.id.startsWith('draw:') ? 1 : 2,
+        lineStyle: spec.style === 'dotted' ? lc.LineStyle.Dotted : spec.style === 'dashed' ? lc.LineStyle.Dashed
+          : lc.LineStyle.Solid,
+        axisLabelVisible: true, title: spec.title,
+      }),
+    }));
+  }
+
+  useEffect(() => { drawLines(); }, [lines, drawings]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Мышь: перетаскивание линий, Shift+клик — цена в ордер, инструмент «линия», правый клик — удалить линию
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let drag: { spec: ChartLine; line: IPriceLine; from: number } | null = null;
+
+    const yOf = (e: MouseEvent) => e.clientY - el.getBoundingClientRect().top;
+    const priceAt = (y: number) => {
+      const v = candlesRef.current?.coordinateToPrice(y);
+      return v === null || v === undefined ? null : Number(v);
+    };
+    const hit = (y: number, onlyDraggable: boolean) => {
+      const c = candlesRef.current;
+      if (!c) return null;
+      let best: { spec: ChartLine; line: IPriceLine; d: number } | null = null;
+      for (const pl of priceLinesRef.current) {
+        if (onlyDraggable && !pl.spec.draggable) continue;
+        const cy = c.priceToCoordinate(pl.line.options().price);
+        if (cy === null) continue;
+        const d = Math.abs(cy - y);
+        if (d <= GRAB_PX && (!best || d < best.d)) best = { ...pl, d };
+      }
+      return best;
+    };
+
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const h = hit(yOf(e), true);
+      if (!h) return;
+      drag = { spec: h.spec, line: h.line, from: h.line.options().price };
+      chartRef.current?.applyOptions({ handleScroll: false, handleScale: false });
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const move = (e: PointerEvent) => {
+      const y = yOf(e);
+      if (drag) {
+        const p = priceAt(y);
+        if (p !== null && p > 0) drag.line.applyOptions({ price: p });
+        return;
+      }
+      el.style.cursor = hit(y, true) ? 'ns-resize' : tool === 'hline' ? 'crosshair' : '';
+    };
+    const up = async (e: PointerEvent) => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      chartRef.current?.applyOptions({ handleScroll: true, handleScale: true });
+      try { el.releasePointerCapture(e.pointerId); } catch { /* уже отпущен */ }
+      const to = d.line.options().price;
+      if (Math.abs(to - d.from) < 1e-12) return;
+      if (d.spec.id.startsWith('draw:')) {
+        propsRef.current.onMoveDrawing(Number(d.spec.id.slice(5)), to);
+        return;
+      }
+      const ok = await propsRef.current.onLineDrop(d.spec.id, to);
+      if (!ok) d.line.applyOptions({ price: d.from });
+    };
+    const click = (e: MouseEvent) => {
+      const y = yOf(e);
+      const p = priceAt(y);
+      if (p === null || p <= 0) return;
+      if (e.shiftKey) { propsRef.current.onPickPrice(p); return; }
+      if (tool === 'hline' && !hit(y, true)) propsRef.current.onAddDrawing(p);
+    };
+    const context = (e: MouseEvent) => {
+      const h = hit(yOf(e), true);
+      if (h && h.spec.id.startsWith('draw:')) {
+        e.preventDefault();
+        propsRef.current.onRemoveDrawing(Number(h.spec.id.slice(5)));
+      }
+    };
+    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('click', click);
+    el.addEventListener('contextmenu', context);
+    return () => {
+      el.removeEventListener('pointerdown', down, true);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('click', click);
+      el.removeEventListener('contextmenu', context);
+    };
+  }, [tool]);
+
+  return <div ref={box} className="w-full h-full min-h-[420px]" />;
+}
