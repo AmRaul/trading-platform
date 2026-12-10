@@ -13,8 +13,9 @@ bcrypt==4.0.1
 python-multipart==0.0.12
 websockets==13.1
 pybit==5.8.0
+ccxt==4.5.97
 aioredis==2.0.1
-aiohttp==3.9.5
+aiohttp==3.14.5
 python-dotenv==1.0.1
 pytest==8.3.2
 pytest-asyncio==0.24.0

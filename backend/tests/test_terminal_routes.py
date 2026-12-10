@@ -165,3 +165,21 @@ async def test_journal_failure_does_not_break_trading(monkeypatch, ex):
                               current_user=_user())
     assert res["order_id"] == "o1"
     db.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_bitget_has_no_bot_guard():
+    assert await t.bot_guard(MagicMock(), _user(), "bitget", 1, "SOLUSDT", "LONG") is None
+
+
+@pytest.mark.asyncio
+async def test_add_account_rejects_bad_key(monkeypatch):
+    probe = MagicMock(check_key=AsyncMock(return_value={"ok": False, "error": "apikey invalid"}), aclose=AsyncMock())
+    monkeypatch.setattr(t, "BitgetTerminalAdapter", MagicMock(return_value=probe))
+    db = _db()
+    with pytest.raises(HTTPException) as e:
+        await t.add_account(t.ExchangeAccountIn(name="main", api_key="kkkk", api_secret="ssss", passphrase="p"),
+                            db=db, current_user=_user())
+    assert "apikey invalid" in e.value.detail
+    db.add.assert_not_called()
+    probe.aclose.assert_awaited_once()

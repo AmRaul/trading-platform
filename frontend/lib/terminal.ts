@@ -2,7 +2,11 @@ import { api } from './api';
 
 export type Side = 'LONG' | 'SHORT';
 
-export type Exchange = 'bybit' | 'cryptorg';
+export type Exchange = 'bybit' | 'cryptorg' | 'bitget';
+
+export const EXCHANGE_NAME: Record<Exchange, string> = { bybit: 'Bybit', cryptorg: 'Cryptorg', bitget: 'Bitget' };
+
+export interface ExchangeAccountPayload { exchange: 'bitget'; name: string; api_key: string; api_secret: string; passphrase: string }
 
 export interface Capabilities { limit: boolean; cancel: boolean; amend: boolean; partial_close: boolean }
 
@@ -57,8 +61,11 @@ const base = (a: AccountRef) => `/api/terminal/${a.exchange}/${a.id}`;
 
 export const terminalApi = {
   accounts: () => api.get<TerminalAccount[]>('/api/terminal/accounts'),
+  addAccount: (body: ExchangeAccountPayload) =>
+    api.post<{ id: number; name: string; exchange: Exchange; equity: number | null }>('/api/terminal/accounts', body),
+  deleteAccount: (a: AccountRef) => api.delete(`/api/terminal/accounts/${a.exchange}/${a.id}`),
   state: (a: AccountRef) => api.get<TerminalState>(`${base(a)}/state`),
-  candles: (p: { symbol: string; timeframe: string; bars?: number; indicators?: string }) =>
+  candles: (p: { symbol: string; timeframe: string; bars?: number; indicators?: string; source?: 'bybit' | 'bitget' }) =>
     api.get<CandlesResponse>('/api/terminal/candles', { params: p }),
   indicators: () => api.get<Record<string, string>>('/api/terminal/indicators'),
   place: (a: AccountRef, body: OrderPayload) => api.post(`${base(a)}/orders`, body),

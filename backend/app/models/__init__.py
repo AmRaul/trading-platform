@@ -10,5 +10,6 @@ from app.models.review import Review
 from app.models.state_snapshot import StateSnapshot
 from app.models.hypothesis import Hypothesis
 
-__all__ = ["User", "CryptorgAccount", "BybitAccount", "Bot", "Position", "Order", "Trade", "Review", "StateSnapshot", "Hypothesis", "TerminalAction"]
+__all__ = ["User", "CryptorgAccount", "BybitAccount", "Bot", "Position", "Order", "Trade", "Review", "StateSnapshot", "Hypothesis", "TerminalAction", "ExchangeAccount"]
 from app.models.terminal_action import TerminalAction
+from app.models.exchange_account import ExchangeAccount

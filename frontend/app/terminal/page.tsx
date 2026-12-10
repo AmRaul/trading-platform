@@ -6,13 +6,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Minus, MousePointer2, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
-import { accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
+import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
+import ConnectExchange from './ConnectExchange';
 import TerminalChart, { type ChartLine } from './TerminalChart';
 import OrderPanel from './OrderPanel';
 import AccountTabs from './AccountTabs';
 import TradingViewWidget from './TradingViewWidget';
-import { useBybitKline } from './useBybitKline';
-import { useBybitOrderbook, walls } from './useBybitOrderbook';
+import { useKline } from './useKline';
+import { useOrderbook, walls } from './useOrderbook';
+import type { MarketSource } from './marketFeeds';
 import OrderBook from './OrderBook';
 
 const TIMEFRAMES = [
@@ -59,6 +61,7 @@ function Terminal() {
   const [closeLimit, setCloseLimit] = useState<CloseLimit | null>(null);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (text: string, ok: boolean) => {
@@ -91,9 +94,12 @@ function Terminal() {
   const caps = account?.capabilities ?? { limit: true, cancel: true, amend: true, partial_close: true };
 
   const indSpec = useMemo(() => IND_PRESETS.map(p => p.k).filter(k => inds.includes(k)).join(','), [inds]);
+  // график и стакан — с биржи счёта: Bitget для Bitget, иначе Bybit (Cryptorg исполняет на Bybit)
+  const source: MarketSource = account?.exchange === 'bitget' ? 'bitget' : 'bybit';
+  useEffect(() => { setLive(null); }, [source]);
   const candlesQ = useQuery({
-    queryKey: ['terminal-candles', symbol, tf, indSpec],
-    queryFn: async () => (await terminalApi.candles({ symbol, timeframe: tf, bars: 1000, indicators: indSpec })).data,
+    queryKey: ['terminal-candles', source, symbol, tf, indSpec],
+    queryFn: async () => (await terminalApi.candles({ symbol, timeframe: tf, bars: 1000, indicators: indSpec, source })).data,
     refetchInterval: 60_000, refetchOnWindowFocus: false, retry: 1,
   });
   const stateQ = useQuery({
@@ -108,8 +114,8 @@ function Terminal() {
   };
 
   const onBar = useCallback((c: Candle) => setLive(c), []);
-  const wsStatus = useBybitKline(view === 'kandle' ? symbol : '', tf, onBar);
-  const book = useBybitOrderbook(view === 'kandle' ? symbol : '');
+  const wsStatus = useKline(source, view === 'kandle' ? symbol : '', tf, onBar);
+  const book = useOrderbook(source, view === 'kandle' ? symbol : '');
   const lastPrice = live?.close ?? candlesQ.data?.candles.at(-1)?.close ?? null;
   // плиты перерисовываются, только когда меняется набор их цен — не на каждое обновление стакана
   const wallsNow = useMemo(() => (showWalls ? walls(book) : []), [book, showWalls]);
@@ -158,7 +164,7 @@ function Terminal() {
     const ok = await ask({
       title: `${o.side === 'LONG' ? 'Лонг' : 'Шорт'} ${o.symbol} — ${o.order_type === 'market' ? 'по рынку' : `лимит ${fmtPrice(o.price)}`}`,
       rows: [
-        ['Аккаунт', `${acc?.exchange === 'cryptorg' ? 'Cryptorg' : 'Bybit'} · ${acc?.name}${acc?.testnet ? ' (testnet)' : ''}`],
+        ['Аккаунт', `${acc ? EXCHANGE_NAME[acc.exchange] : ''} · ${acc?.name}${acc?.testnet ? ' (testnet)' : ''}`],
         ['Размер', `${o.amount_usdt} USDT · плечо ${o.leverage}x · маржа ${(o.amount_usdt / o.leverage).toFixed(2)} $`],
         ['Цена', o.order_type === 'market' ? `≈ ${fmtPrice(lastPrice)}` : fmtPrice(o.price)],
         ['Стоп', o.stop_loss ? `${fmtPrice(o.stop_loss)}${risk ? ` · риск −${risk.toFixed(2)} $` : ''}` : 'нет'],
@@ -281,7 +287,7 @@ function Terminal() {
           ))}
         </div>
         <span className="font-mono text-lg text-white ml-2">{fmtPrice(lastPrice)}</span>
-        <span title="поток цен Bybit" className={`w-2 h-2 rounded-full ${wsStatus === 'live' ? 'bg-[#27ab9c]' : wsStatus === 'connecting' ? 'bg-amber-400' : 'bg-red-500'}`} />
+        <span title={`поток цен ${source === 'bitget' ? 'Bitget' : 'Bybit'}`} className={`w-2 h-2 rounded-full ${wsStatus === 'live' ? 'bg-[#27ab9c]' : wsStatus === 'connecting' ? 'bg-amber-400' : 'bg-red-500'}`} />
         <div className="flex gap-1 ml-3">
           {TIMEFRAMES.map(t => (
             <button key={t.v} onClick={() => setTf(t.v)}
@@ -301,10 +307,12 @@ function Terminal() {
           {accounts.length === 0 && <option value="">нет аккаунтов</option>}
           {accounts.map(a => (
             <option key={accountKey(a)} value={accountKey(a)}>
-              {a.exchange === 'cryptorg' ? 'Cryptorg' : 'Bybit'} · {a.name}{a.testnet ? ' (testnet)' : ''}
+              {EXCHANGE_NAME[a.exchange]} · {a.name}{a.testnet ? ' (testnet)' : ''}
             </option>
           ))}
         </select>
+        <button onClick={() => setConnectOpen(true)} title="подключить счёт Bitget"
+          className="px-2 py-1 rounded text-xs border border-[#1d292f] text-gray-300 hover:text-white">+ Bitget</button>
       </div>
 
       {view === 'kandle' && (
@@ -328,7 +336,7 @@ function Terminal() {
       <div className="flex flex-col lg:flex-row">
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="h-[62vh] min-h-[440px] bg-[#0b1013]">
-            {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} /> : candlesQ.data ? (
+            {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} source={source} /> : candlesQ.data ? (
               <TerminalChart data={candlesQ.data} live={live} lines={lines} drawings={drawings} tool={tool}
                 onAddDrawing={p => setDraw([...drawings, p])}
                 onRemoveDrawing={i => setDraw(drawings.filter((_, j) => j !== i))}
@@ -365,10 +373,13 @@ function Terminal() {
           </div>
           {accounts.length === 0 ? (
             <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ Bybit с правом торговли (без вывода) в разделе Bybit Accounts
-              или аккаунт Cryptorg в Accounts. Для пробы — ключ testnet Bybit.</div>
+              или аккаунт Cryptorg в Accounts, или подключите Bitget кнопкой «+ Bitget». Для пробы — ключ testnet Bybit.</div>
           ) : (
             <>
               {account?.warning && <div className="text-xs text-amber-400">{account.warning}</div>}
+              {account?.exchange === 'bitget' && (
+                <div className="text-[11px] text-gray-500">Bitget: график, стакан и ордера — Bitget.</div>
+              )}
               {account?.exchange === 'cryptorg' && (
                 <div className="text-[11px] text-gray-500">Cryptorg: только по рынку, закрытие целиком; SL/TP уходят в % от цены.</div>
               )}
@@ -381,6 +392,13 @@ function Terminal() {
           )}
         </aside>
       </div>
+
+      {connectOpen && (
+        <ConnectExchange accounts={accounts} onClose={() => setConnectOpen(false)} onChanged={key => {
+          qc.invalidateQueries({ queryKey: ['terminal-accounts'] });
+          if (key) setAccKey(key);
+        }} />
+      )}
 
       {confirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => { confirm.resolve(false); setConfirm(null); }}>

@@ -9,9 +9,11 @@ declare global {
 }
 
 /** Бесплатный виджет TradingView (без договора): их индикаторы и рисование, но без наших ордеров и ботов. */
-export default function TradingViewWidget({ symbol, timeframe }: { symbol: string; timeframe: string }) {
+export default function TradingViewWidget({ symbol, timeframe, source = 'bybit' }: {
+  symbol: string; timeframe: string; source?: 'bybit' | 'bitget';
+}) {
   const box = useRef<HTMLDivElement>(null);
-  const id = `tv_${symbol}_${timeframe}`;
+  const id = `tv_${source}_${symbol}_${timeframe}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -19,7 +21,7 @@ export default function TradingViewWidget({ symbol, timeframe }: { symbol: strin
       if (cancelled || !box.current || !window.TradingView) return;
       box.current.innerHTML = `<div id="${id}" style="height:100%"></div>`;
       new window.TradingView.widget({
-        container_id: id, symbol: `BYBIT:${symbol}.P`, interval: TF[timeframe] ?? '15', theme: 'dark',
+        container_id: id, symbol: `${source === 'bitget' ? 'BITGET' : 'BYBIT'}:${symbol}.P`, interval: TF[timeframe] ?? '15', theme: 'dark',
         locale: 'ru', timezone: 'Etc/UTC', autosize: true, style: '1', allow_symbol_change: true,
         hide_side_toolbar: false, withdateranges: true,
       });
@@ -37,7 +39,7 @@ export default function TradingViewWidget({ symbol, timeframe }: { symbol: strin
       s.addEventListener('load', mount);
     }
     return () => { cancelled = true; };
-  }, [symbol, timeframe, id]);
+  }, [symbol, timeframe, id, source]);
 
   return <div ref={box} className="w-full h-full min-h-[420px]" />;
 }
