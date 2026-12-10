@@ -67,7 +67,7 @@ export const terminalApi = {
     api.post(`${base(a)}/orders/${orderId}/amend`, { symbol, price }),
   stops: (a: AccountRef, body: { symbol: string; side: Side; stop_loss?: number | null; take_profit?: number | null }) =>
     api.post(`${base(a)}/positions/stops`, body),
-  close: (a: AccountRef, body: { symbol: string; side: Side; fraction: number }) => api.post(`${base(a)}/positions/close`, body),
+  close: (a: AccountRef, body: { symbol: string; side: Side; fraction: number; price?: number }) => api.post(`${base(a)}/positions/close`, body),
 };
 
 /** Текст ошибки из ответа API */

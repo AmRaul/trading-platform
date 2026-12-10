@@ -10,6 +10,7 @@ interface Props {
   onSelectSymbol: (s: string) => void;
   onClose: (p: TerminalPosition, fraction: number) => void;
   onEditStops: (p: TerminalPosition) => void;
+  onCloseLimit: (p: TerminalPosition) => void;
   onCancel: (o: TerminalOrder) => void;
 }
 
@@ -17,7 +18,7 @@ const sideCls = (s: Side) => (s === 'LONG' ? 'text-[#5fe3bd]' : 'text-[#f47b69]'
 const KIND: Record<string, string> = { StopLoss: 'стоп', TakeProfit: 'тейк', PartialStopLoss: 'стоп', PartialTakeProfit: 'тейк',
   TrailingStop: 'трейлинг', Stop: 'условный' };
 
-export default function AccountTabs({ state, caps, onSelectSymbol, onClose, onEditStops, onCancel }: Props) {
+export default function AccountTabs({ state, caps, onSelectSymbol, onClose, onEditStops, onCloseLimit, onCancel }: Props) {
   const [tab, setTab] = useState<'pos' | 'ord'>('pos');
   const positions = state?.positions ?? [];
   const orders = state?.orders ?? [];
@@ -61,8 +62,10 @@ export default function AccountTabs({ state, caps, onSelectSymbol, onClose, onEd
                       {p.bot ? <span className="text-gray-500">через бота</span> : (
                         <span className="inline-flex gap-1">
                           <button onClick={() => onEditStops(p)} className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">SL/TP</button>
+                          {caps.limit && <button onClick={() => onCloseLimit(p)} title="закрыть лимитным ордером (только уменьшение позиции)"
+                            className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">Лимит</button>}
                           {caps.partial_close && <button onClick={() => onClose(p, 0.5)} className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">50%</button>}
-                          <button onClick={() => onClose(p, 1)} className="px-2 py-0.5 rounded bg-[#28161a] text-[#f47b69] hover:bg-[#3a1d22]">Закрыть</button>
+                          <button onClick={() => onClose(p, 1)} title="закрыть по рынку" className="px-2 py-0.5 rounded bg-[#28161a] text-[#f47b69] hover:bg-[#3a1d22]">По рынку</button>
                         </span>
                       )}
                     </td>

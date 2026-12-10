@@ -59,6 +59,7 @@ async def test_limit_and_partial_refused():
     a, ex = _adapter()
     assert not (await a.place(req(order_type="limit", price=95)))["success"]
     assert not (await a.close("SOLUSDT", "LONG", 0.5))["success"]
+    assert not (await a.close("SOLUSDT", "LONG", 1.0, price=105))["success"]
     assert not (await a.cancel("SOLUSDT", "1"))["success"]
     ex.open_position.assert_not_called()
     ex.close_position.assert_not_called()

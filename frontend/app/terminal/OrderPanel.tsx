@@ -106,7 +106,7 @@ export default function OrderPanel({ symbol, lastPrice, available, pickedPrice, 
 
       {type === 'limit' && (
         <label className="flex flex-col gap-1">
-          <span className="text-gray-400 text-xs">Цена · Shift+клик по графику</span>
+          <span className="text-gray-400 text-xs">Цена · двойной клик по графику</span>
           <input className={field} value={price} onChange={e => setPrice(e.target.value)} placeholder={fmtPrice(lastPrice)} />
         </label>
       )}

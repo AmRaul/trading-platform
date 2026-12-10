@@ -162,10 +162,17 @@ class BybitTerminalAdapter(BybitExecutorAdapter):
             return {"success": False, "error": resp.get("retMsg")}
         return {"success": True}
 
-    async def close(self, symbol: str, side: str, fraction: float = 1.0) -> Dict:
-        """Закрыть долю позиции по рынку (reduce-only). fraction 1 — целиком."""
+    async def close(self, symbol: str, side: str, fraction: float = 1.0, price: Optional[float] = None) -> Dict:
+        """Закрыть долю позиции (reduce-only): по рынку или лимитом по price. fraction 1 — целиком.
+        Лимит на закрытие только уменьшает позицию: если позицию закроют раньше, ордер биржа отменит."""
         if not 0 < fraction <= 1:
             return {"success": False, "error": "доля закрытия от 0 до 1"}
+        if price is not None:
+            if price <= 0:
+                return {"success": False, "error": "цена должна быть больше нуля"}
+            last = await self.last_price(symbol)
+            if last and abs(price - last) / last > 0.5:
+                return {"success": False, "error": f"цена {price} дальше 50% от рынка ({last}) — проверьте цену"}
         pos = await self.get_position(symbol, side)
         if pos is None:
             return {"success": False, "error": "Bybit не отдал позицию — закрытие не отправлено"}
@@ -184,10 +191,15 @@ class BybitTerminalAdapter(BybitExecutorAdapter):
                 qty = format(q.normalize(), "f")
             else:
                 qty = format(Decimal(str(size)).normalize(), "f")
-            resp = await self._place_order(symbol, side, side=self._opposite_side(side), orderType="Market",
-                                           qty=qty, reduceOnly=True)
+            kw = {"side": self._opposite_side(side), "qty": qty, "reduceOnly": True}
+            if price is None:
+                kw["orderType"] = "Market"
+            else:
+                kw.update(orderType="Limit", price=await self._price_str(symbol, price), timeInForce="GTC")
+            resp = await self._place_order(symbol, side, **kw)
         except Exception as e:
             return {"success": False, "error": _err(e)}
         if resp.get("retCode") != 0:
             return {"success": False, "error": resp.get("retMsg")}
-        return {"success": True, "qty": qty}
+        return {"success": True, "qty": qty, "order_id": resp.get("result", {}).get("orderId"),
+                "price": kw.get("price")}

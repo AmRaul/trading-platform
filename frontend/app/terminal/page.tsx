@@ -28,6 +28,7 @@ const IND_PRESETS = [
 
 interface Confirm { title: string; rows: [string, string][]; danger?: boolean; ok: string; resolve: (v: boolean) => void }
 interface StopsEdit { p: TerminalPosition; sl: string; tp: string }
+interface CloseLimit { p: TerminalPosition; price: string; fraction: number }
 
 const load = <T,>(k: string, d: T): T => {
   if (typeof window === 'undefined') return d;
@@ -55,6 +56,7 @@ function Terminal() {
   const [preview, setPreview] = useState<{ price: number | null; sl: number | null; tp: number | null } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [stopsEdit, setStopsEdit] = useState<StopsEdit | null>(null);
+  const [closeLimit, setCloseLimit] = useState<CloseLimit | null>(null);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -184,6 +186,23 @@ function Terminal() {
     } catch (e) { notify(apiError(e), false); }
   };
 
+  const sendCloseLimit = async () => {
+    if (!closeLimit || !ref) return;
+    const price = Number(closeLimit.price.replace(',', '.'));
+    if (!isFinite(price) || price <= 0) { notify('Укажите цену', false); return; }
+    try {
+      await terminalApi.close(ref, { symbol: closeLimit.p.symbol, side: closeLimit.p.side, fraction: closeLimit.fraction, price });
+      notify(`Лимит на закрытие выставлен по ${fmtPrice(price)}`, true);
+      setCloseLimit(null);
+      refreshState();
+    } catch (e) { notify(apiError(e), false); }
+  };
+
+  // двойной клик по графику, пока открыто окно закрытия лимитом, — цена туда
+  useEffect(() => {
+    if (picked && closeLimit) setCloseLimit(c => (c ? { ...c, price: fmtPrice(picked.price) } : c));
+  }, [picked]);  // eslint-disable-line react-hooks/exhaustive-deps
+
   const cancelOrder = async (o: TerminalOrder) => {
     if (!ref) return;
     try {
@@ -298,7 +317,7 @@ function Terminal() {
           <button onClick={() => setShowWalls(!showWalls)}
             className={`px-2 py-0.5 rounded ml-2 ${showWalls ? 'bg-[#1f1530] text-[#d6b4f5]' : 'text-gray-400 hover:text-white'}`}
             title="крупные заявки стакана линиями на графике">Плиты</button>
-          <span className="ml-auto text-gray-500">Shift+клик — цена в лимит · линии SL/TP и ордеров тянутся мышью</span>
+          <span className="ml-auto text-gray-500">двойной клик — цена в лимит · линии SL/TP и ордеров тянутся мышью</span>
         </div>
       )}
 
@@ -321,6 +340,7 @@ function Terminal() {
           <div className="border-t border-[#1d292f] bg-[#0b1013]">
             <AccountTabs state={state} caps={caps} onSelectSymbol={s => { setSymbol(s); setSymbolInput(s); }}
               onClose={closePos} onEditStops={p => setStopsEdit({ p, sl: p.stop_loss ? String(p.stop_loss) : '', tp: p.take_profit ? String(p.take_profit) : '' })}
+              onCloseLimit={p => setCloseLimit({ p, price: fmtPrice(picked && picked.n > Date.now() - 60_000 ? picked.price : p.mark_price), fraction: 1 })}
               onCancel={cancelOrder} />
             {stateQ.error && <div className="px-3 py-2 text-xs text-red-400">{apiError(stateQ.error)}</div>}
           </div>
@@ -369,6 +389,37 @@ function Terminal() {
               <button onClick={() => { confirm.resolve(false); setConfirm(null); }} className="px-3 py-1.5 rounded bg-[#152025]">Отмена</button>
               <button autoFocus onClick={() => { confirm.resolve(true); setConfirm(null); }}
                 className={`px-3 py-1.5 rounded text-white ${confirm.danger ? 'bg-[#c4504a]' : 'bg-[#1f8f82]'}`}>{confirm.ok}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {closeLimit && (
+        <div className="fixed inset-0 bg-black/40 flex items-start justify-end z-50 p-4 pointer-events-none">
+          <div className="pointer-events-auto bg-[#10181c] border border-[#29383f] rounded-lg p-4 w-[320px] text-sm mt-24">
+            <div className="font-semibold text-white mb-1">Закрыть лимитом · {closeLimit.p.symbol} {closeLimit.p.side}</div>
+            <div className="text-xs text-gray-400 mb-3">
+              вход {fmtPrice(closeLimit.p.avg_price)} · сейчас {fmtPrice(closeLimit.p.mark_price)} · двойной клик по графику — цена сюда
+            </div>
+            <input value={closeLimit.price} onChange={e => setCloseLimit({ ...closeLimit, price: e.target.value })} placeholder="цена"
+              className="w-full bg-[#0b1013] border border-[#1d292f] rounded px-2 py-1.5 font-mono mb-2" />
+            <div className="grid grid-cols-4 gap-1 mb-2">
+              {[0.25, 0.5, 0.75, 1].map(f => (
+                <button key={f} onClick={() => setCloseLimit({ ...closeLimit, fraction: f })}
+                  className={`text-xs py-1 rounded ${closeLimit.fraction === f ? 'bg-[#1c2a30] text-white' : 'bg-[#0b1013] text-gray-400'}`}>{f * 100}%</button>
+              ))}
+            </div>
+            {(() => {
+              const pr = Number(closeLimit.price.replace(',', '.'));
+              if (!isFinite(pr) || pr <= 0) return null;
+              const dir = closeLimit.p.side === 'LONG' ? 1 : -1;
+              const pnl = (pr - closeLimit.p.avg_price) * dir * closeLimit.p.size * closeLimit.fraction;
+              return <div className={`text-xs font-mono mb-3 ${pnl >= 0 ? 'text-[#5fe3bd]' : 'text-[#f47b69]'}`}>
+                результат по этой цене ≈ {fmtUsd(pnl, true)} $ (без комиссии)</div>;
+            })()}
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setCloseLimit(null)} className="px-3 py-1.5 rounded bg-[#152025]">Отмена</button>
+              <button onClick={sendCloseLimit} className="px-3 py-1.5 rounded bg-[#1f8f82] text-white">Выставить</button>
             </div>
           </div>
         </div>

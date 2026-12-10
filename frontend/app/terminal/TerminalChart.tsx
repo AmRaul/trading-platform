@@ -25,7 +25,7 @@ interface Props {
   onMoveDrawing: (index: number, price: number) => void;
   /** true — изменение принято (подтверждено и отправлено); false — линия вернётся назад */
   onLineDrop: (id: string, price: number) => Promise<boolean>;
-  /** Shift+клик — цена в панель ордера */
+  /** Двойной клик или Shift+клик — цена в панель ордера */
   onPickPrice: (price: number) => void;
 }
 
@@ -242,6 +242,12 @@ export default function TerminalChart(props: Props) {
       if (e.shiftKey) { propsRef.current.onPickPrice(p); return; }
       if (tool === 'hline' && !hit(y, true)) propsRef.current.onAddDrawing(p);
     };
+    const dbl = (e: MouseEvent) => {
+      const y = yOf(e);
+      if (tool === 'hline' || hit(y, true)) return;
+      const p = priceAt(y);
+      if (p !== null && p > 0) propsRef.current.onPickPrice(p);
+    };
     const context = (e: MouseEvent) => {
       const h = hit(yOf(e), true);
       if (h && h.spec.id.startsWith('draw:')) {
@@ -253,12 +259,14 @@ export default function TerminalChart(props: Props) {
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
     el.addEventListener('click', click);
+    el.addEventListener('dblclick', dbl);
     el.addEventListener('contextmenu', context);
     return () => {
       el.removeEventListener('pointerdown', down, true);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('click', click);
+      el.removeEventListener('dblclick', dbl);
       el.removeEventListener('contextmenu', context);
     };
   }, [tool]);
