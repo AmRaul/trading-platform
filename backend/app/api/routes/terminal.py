@@ -253,6 +253,7 @@ class CloseIn(BaseModel):
     symbol: str
     side: str
     fraction: float = Field(1.0, gt=0, le=1)
+    price: Optional[float] = Field(None, gt=0, description="None — по рынку, цена — лимитом (reduce-only)")
 
 
 @router.post("/{exchange}/{account_id}/positions/close")
@@ -261,7 +262,7 @@ async def close_position(exchange: str, account_id: int, body: CloseIn, db: Asyn
     acc = await _account(db, current_user, exchange, account_id)
     symbol, side = _symbol(body.symbol), body.side.upper()
     await _guard_or_409(db, current_user, exchange, account_id, symbol, side)
-    result = await terminal_for(exchange, acc).close(symbol, side, body.fraction)
+    result = await terminal_for(exchange, acc).close(symbol, side, body.fraction, body.price)
     _audit(current_user, exchange, account_id, "close", body.model_dump(), result)
     return _fail(result)
 

@@ -113,3 +113,21 @@ async def test_open_orders_rows():
     a, b = res["orders"]
     assert a["position_side"] == "LONG" and a["type"] == "limit" and a["price"] == 95 and a["client_id"] is None
     assert b["position_side"] == "LONG" and b["kind"] == "StopLoss" and b["trigger_price"] == 90
+
+
+@pytest.mark.asyncio
+async def test_close_with_limit_is_reduce_only_limit():
+    ex, c = _ex(positions=[{"side": "Sell", "size": "2", "avgPrice": "100", "positionIdx": 2}])
+    res = await ex.close("SOLUSDT", "SHORT", 1.0, price=95.004)
+    assert res["success"] is True, res
+    kw = c.place_order.call_args.kwargs
+    assert kw["side"] == "Buy" and kw["orderType"] == "Limit" and kw["price"] == "95"
+    assert kw["reduceOnly"] is True and kw["qty"] == "2" and kw["timeInForce"] == "GTC"
+
+
+@pytest.mark.asyncio
+async def test_close_limit_far_from_market_refused():
+    ex, c = _ex(positions=[{"side": "Buy", "size": "1", "avgPrice": "100", "positionIdx": 1}])
+    res = await ex.close("SOLUSDT", "LONG", 1.0, price=10)
+    assert res["success"] is False
+    c.place_order.assert_not_called()

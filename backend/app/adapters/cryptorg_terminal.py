@@ -99,7 +99,9 @@ class CryptorgTerminalAdapter:
         res = await self._ex.update_stop_and_tp(symbol, side.lower(), pct_from(avg, sl), pct_from(avg, tp))
         return {"success": bool(res and res.get("success")), "error": (res or {}).get("error")}
 
-    async def close(self, symbol: str, side: str, fraction: float = 1.0) -> Dict:
+    async def close(self, symbol: str, side: str, fraction: float = 1.0, price: Optional[float] = None) -> Dict:
+        if price is not None:
+            return {"success": False, "error": "Cryptorg закрывает только по рынку"}
         if fraction < 1:
             return {"success": False, "error": "Cryptorg закрывает позицию только целиком"}
         res = await self._ex.close_position(symbol, side.lower())
