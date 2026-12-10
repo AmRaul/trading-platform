@@ -25,6 +25,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.bybit_market_data import BybitMarketDataAdapter
+from app.adapters.bitget_executor import bitget_adapter, drop_bitget_adapter
 from app.adapters.bitget_terminal import BitgetTerminalAdapter, bitget_klines
 from app.adapters.bybit_terminal import BybitTerminalAdapter
 from app.adapters.cryptorg_executor import CryptorgExecutorAdapter
@@ -52,21 +53,14 @@ STATE_TIMEOUT_SEC = 20
 
 
 EXCHANGES = {"bybit": BybitAccount, "cryptorg": CryptorgAccount, "bitget": ExchangeAccount}
-CCXT_EXCHANGES = {"bitget"}  # без ботов: защита позиций ботов к ним не применяется
+CCXT_EXCHANGES = {"bitget"}  # счета в exchange_accounts
 BYBIT_CAPS = {"limit": True, "cancel": True, "amend": True, "partial_close": True}
-_ccxt_cache: dict = {}  # (биржа, id счёта, ключ) → адаптер: ccxt-клиент держит соединения и рынки
 
 
 def terminal_for(exchange: str, account):
     """Отдельная функция — подменяется в тестах."""
     if exchange == "bitget":
-        key = (exchange, account.id, account.api_key, account.api_secret, account.passphrase)
-        if key not in _ccxt_cache:
-            for k in [k for k in _ccxt_cache if k[:2] == key[:2]]:  # ключ сменили — старый клиент закрыть
-                asyncio.ensure_future(_ccxt_cache.pop(k).aclose())
-            _ccxt_cache[key] = BitgetTerminalAdapter(decrypt(account.api_key), decrypt(account.api_secret),
-                                                     decrypt(account.passphrase or ""))
-        return _ccxt_cache[key]
+        return bitget_adapter(account)  # тот же клиент, что у ботов этого счёта
     if exchange == "bybit":
         return BybitTerminalAdapter(api_key=decrypt(account.api_key), api_secret=decrypt(account.api_secret),
                                     testnet=account.testnet)
@@ -91,14 +85,12 @@ async def _account(db: AsyncSession, user: User, exchange: str, account_id: int)
 
 
 def _account_col(exchange: str):
-    return Bot.bybit_account_id if exchange == "bybit" else Bot.account_id
+    return {"bybit": Bot.bybit_account_id, "bitget": Bot.exchange_account_id}.get(exchange, Bot.account_id)
 
 
 async def bot_guard(db: AsyncSession, user: User, exchange: str, account_id: int, symbol: str,
                     side: str) -> Optional[Bot]:
     """Бот, который ведёт эту монету и сторону на этом аккаунте: активен или держит открытую позицию."""
-    if exchange in CCXT_EXCHANGES:
-        return None
     sides = [side, "NEUTRAL"]  # straddle держит обе стороны
     bots = (await db.execute(select(Bot).where(
         Bot.user_id == user.id, Bot.exchange == exchange, _account_col(exchange) == account_id,
@@ -244,8 +236,11 @@ async def delete_account(exchange: str, account_id: int, db: AsyncSession = Depe
     if exchange not in CCXT_EXCHANGES:
         raise HTTPException(status_code=400, detail="Bybit и Cryptorg удаляются в своих разделах")
     acc = await _account(db, current_user, exchange, account_id)
-    for k in [k for k in _ccxt_cache if k[:2] == (exchange, acc.id)]:
-        await _ccxt_cache.pop(k).aclose()
+    bots = (await db.execute(select(Bot.id).where(Bot.exchange_account_id == acc.id))).scalars().all()
+    if bots:
+        raise HTTPException(status_code=409, detail=f"к счёту привязаны боты {', '.join(f'#{b}' for b in bots)} — "
+                                                    f"сначала удалите их или переведите на другой счёт")
+    await drop_bitget_adapter(acc.id)
     await db.delete(acc)
     await db.commit()
     return {"ok": True}
@@ -264,7 +259,7 @@ async def state(exchange: str, account_id: int, db: AsyncSession = Depends(get_d
         raise HTTPException(status_code=504, detail="биржа не ответила")
     if not pos.get("ok"):
         raise HTTPException(status_code=502, detail=pos.get("error") or "биржа не отдала позиции")
-    bots = [] if exchange in CCXT_EXCHANGES else (await db.execute(select(Bot).where(
+    bots = (await db.execute(select(Bot).where(
         Bot.user_id == current_user.id, Bot.exchange == exchange, _account_col(exchange) == account_id,
         or_(Bot.is_active == True, Bot.id.in_(select(Position.bot_id).where(Position.is_open == True))),  # noqa: E712
     ))).scalars().all()

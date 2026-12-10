@@ -131,9 +131,10 @@ class BotCreate(BaseModel):
     # NEUTRAL — straddle (LONG и SHORT одновременно)
     side: str = Field(pattern="^(LONG|SHORT|NEUTRAL)$")
     config: StrategyConfig
-    exchange: str = Field(default="cryptorg", pattern="^(cryptorg|bybit|paper)$")
+    exchange: str = Field(default="cryptorg", pattern="^(cryptorg|bybit|bitget|paper)$")
     account_id: Optional[int] = None
     bybit_account_id: Optional[int] = None
+    exchange_account_id: Optional[int] = None
 
     @validator('name')
     def validate_name(cls, v):
@@ -180,9 +181,10 @@ class BotUpdate(BaseModel):
     side: Optional[str] = Field(default=None, pattern="^(LONG|SHORT|NEUTRAL)$")
     config: Optional[StrategyConfig] = None
     is_active: Optional[bool] = None
-    exchange: Optional[str] = Field(default=None, pattern="^(cryptorg|bybit|paper)$")
+    exchange: Optional[str] = Field(default=None, pattern="^(cryptorg|bybit|bitget|paper)$")
     account_id: Optional[int] = None
     bybit_account_id: Optional[int] = None
+    exchange_account_id: Optional[int] = None
     # "" — снять бота с форвард-теста
     forward_test: Optional[str] = None
 
@@ -203,6 +205,7 @@ class BotResponse(BaseModel):
     exchange: str = "cryptorg"
     account_id: Optional[int] = None
     bybit_account_id: Optional[int] = None
+    exchange_account_id: Optional[int] = None
     limit_entry_price: Optional[float] = None
     forward_test: Optional[str] = None
     # straddle: состояние конструкции + виртуальная пара (live из Redis, иначе из БД)

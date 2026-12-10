@@ -86,7 +86,8 @@ async def launch_ready_strategy(
         raise HTTPException(status_code=404, detail="Variant not found")
 
     await validate_bot_accounts(
-        db, current_user, request.exchange, request.account_id, request.bybit_account_id
+        db, current_user, request.exchange, request.account_id, request.bybit_account_id,
+        request.exchange_account_id,
     )
     if request.exchange == "cryptorg" and request.account_id is None:
         raise HTTPException(status_code=400, detail="exchange=cryptorg requires account_id")
@@ -115,6 +116,7 @@ async def launch_ready_strategy(
             exchange=request.exchange,
             account_id=request.account_id if request.exchange == "cryptorg" else None,
             bybit_account_id=request.bybit_account_id if request.exchange == "bybit" else None,
+            exchange_account_id=request.exchange_account_id if request.exchange == "bitget" else None,
             name=f"{s.name} · {variant.name}" + (f" · {leg.symbol}" if multi else ""),
             symbol=leg.symbol,
             side=s.side,

@@ -26,7 +26,7 @@ const price = (v: number | null | undefined) =>
   v === null || v === undefined ? '—' : v.toLocaleString('ru-RU', { maximumFractionDigits: v >= 100 ? 2 : 6 });
 const pnlClass = (v: number | null | undefined) =>
   v === null || v === undefined ? 'text-gray-400' : v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-300';
-const KIND: Record<string, string> = { bybit: 'Bybit', cryptorg: 'Cryptorg', paper: 'Бумага' };
+const KIND: Record<string, string> = { bybit: 'Bybit', bitget: 'Bitget', cryptorg: 'Cryptorg', paper: 'Бумага' };
 
 function Stat({ label, value, cls = '' }: { label: string; value: string; cls?: string }) {
   return (

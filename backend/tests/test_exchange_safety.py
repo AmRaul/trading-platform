@@ -150,7 +150,7 @@ async def test_bybit_close_of_already_closed_position_is_success():
 # --- сирота -----------------------------------------------------------------
 
 def _bot(id, exchange="cryptorg", account=1, symbol="SOLUSDT", side="SHORT", state="SIGNAL", **cfg):
-    return SimpleNamespace(id=id, exchange=exchange, account_id=account, bybit_account_id=account,
+    return SimpleNamespace(id=id, exchange=exchange, account_id=account, bybit_account_id=account, exchange_account_id=account,
                            symbol=symbol, side=side, state=state, config=cfg)
 
 

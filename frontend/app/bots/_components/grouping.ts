@@ -1,11 +1,12 @@
 import type { Bot } from '@/lib/types';
 
-export type ExchangeTab = 'all' | 'paper' | 'bybit' | 'cryptorg';
+export type ExchangeTab = 'all' | 'paper' | 'bybit' | 'bitget' | 'cryptorg';
 
 export const EXCHANGE_TABS: { key: ExchangeTab; label: string }[] = [
   { key: 'all', label: 'Все' },
   { key: 'paper', label: 'Бумажные' },
   { key: 'bybit', label: 'Bybit' },
+  { key: 'bitget', label: 'Bitget' },
   { key: 'cryptorg', label: 'Cryptorg' },
 ];
 

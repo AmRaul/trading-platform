@@ -17,7 +17,7 @@ const PERIODS = [
   { h: 6, label: '6 ч' }, { h: 24, label: '1 д' }, { h: 72, label: '3 д' }, { h: 168, label: '7 д' },
   { h: 720, label: '30 д' }, { h: 2160, label: '90 д' },
 ];
-const EXCHANGE_LABEL: Record<string, string> = { paper: 'бумага', cryptorg: 'Cryptorg', bybit: 'Bybit' };
+const EXCHANGE_LABEL: Record<string, string> = { paper: 'бумага', cryptorg: 'Cryptorg', bybit: 'Bybit', bitget: 'Bitget' };
 
 const fmtTime = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
 

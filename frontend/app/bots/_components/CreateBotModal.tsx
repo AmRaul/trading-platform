@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { botsApi, accountsApi, bybitAccountsApi } from '@/lib/api';
+import BitgetAccountSelect from '@/components/BitgetAccountSelect';
 import {
   apiErrorText,
   type BotPayload, type BotSide, type BotType, type BybitAccount, type CryptorgAccount, type EntrySignal, type Exchange,
@@ -15,6 +16,7 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
   const [exchange, setExchange] = useState<Exchange>('cryptorg');
   const [accountId, setAccountId] = useState<number | null>(null);
   const [bybitAccountId, setBybitAccountId] = useState<number | null>(null);
+  const [bitgetAccountId, setBitgetAccountId] = useState<number | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     symbol: 'BTCUSDT',
@@ -69,6 +71,7 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
       exchange,
       account_id: exchange === 'cryptorg' ? accountId : null,
       bybit_account_id: exchange === 'bybit' ? bybitAccountId : null,
+      exchange_account_id: exchange === 'bitget' ? bitgetAccountId : null,
     });
   };
 
@@ -142,6 +145,11 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
                   Bybit
                 </button>
                 <button type="button"
+                  onClick={() => setExchange('bitget')}
+                  className={`flex-1 py-1.5 text-xs font-medium transition-colors ${exchange === 'bitget' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400 hover:bg-gray-600'}`}>
+                  Bitget
+                </button>
+                <button type="button"
                   onClick={() => setExchange('paper')}
                   className={`flex-1 py-1.5 text-xs font-medium transition-colors ${exchange === 'paper' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400 hover:bg-gray-600'}`}>
                   Бумажный
@@ -163,6 +171,8 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
                   ))}
                 </select>
               </div>
+            ) : exchange === 'bitget' ? (
+              <BitgetAccountSelect value={bitgetAccountId} onChange={setBitgetAccountId} />
             ) : exchange === 'bybit' ? (
               <div className="col-span-2">
                 <label className="block text-xs text-gray-400 mb-1">Аккаунт Bybit</label>

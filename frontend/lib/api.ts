@@ -156,9 +156,10 @@ export const readyStrategiesApi = {
   launch: (slug: string, data: {
     variant_key: string;
     deposit_usdt: number;
-    exchange: 'cryptorg' | 'bybit' | 'paper';
+    exchange: 'cryptorg' | 'bybit' | 'bitget' | 'paper';
     account_id?: number | null;
     bybit_account_id?: number | null;
+    exchange_account_id?: number | null;
   }) => api.post(`/api/ready-strategies/${slug}/launch`, data),
 };
 
