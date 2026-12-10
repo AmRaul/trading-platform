@@ -37,7 +37,7 @@ export default function LoginPage() {
       const { access_token } = response.data;
 
       setUser({ username, token: access_token });
-      router.push('/dashboard');
+      router.push('/portfolio');
     } catch (err: any) {
       const detail = err.response?.data?.detail;
       if (Array.isArray(detail)) {

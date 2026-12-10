@@ -10,14 +10,10 @@ const NAV_GROUPS = [
   {
     label: 'Trading',
     links: [
-      { href: '/dashboard', label: 'Dashboard' },
-      { href: '/ready-strategies', label: 'Ready Strategies' },
-      { href: '/bots', label: 'Bots' },
-      { href: '/positions', label: 'Positions' },
       { href: '/portfolio', label: 'Portfolio' },
-      { href: '/history', label: 'History' },
       { href: '/terminal', label: 'Terminal' },
-      { href: '/chart', label: 'Bot Chart' },
+      { href: '/bots', label: 'Bots' },
+      { href: '/ready-strategies', label: 'Ready Strategies' },
     ],
   },
   {
@@ -89,7 +85,7 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           <div className="flex items-center gap-6 min-w-0">
-            <Link href="/dashboard" className="text-xl font-bold shrink-0">
+            <Link href="/portfolio" className="text-xl font-bold shrink-0">
               Trading Dashboard
             </Link>
 

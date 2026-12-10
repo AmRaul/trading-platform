@@ -70,7 +70,7 @@ function PositionsTable({ rows, paper = false }: { rows: Pos[]; paper?: boolean 
               <td className="py-2 text-right tabular-nums">{price(p.stop_loss)}</td>
               <td className="py-2 pl-4">
                 {p.bot ? (
-                  <a href={`/chart?bot=${p.bot.bot_id}`} className="text-blue-400 hover:underline">{p.bot.name}</a>
+                  <a href={`/bots?view=chart&bot=${p.bot.bot_id}`} className="text-blue-400 hover:underline">{p.bot.name}</a>
                 ) : (
                   <span className="text-yellow-400">{paper ? '—' : 'не наш бот'}</span>
                 )}

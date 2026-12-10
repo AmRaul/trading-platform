@@ -12,7 +12,7 @@ export default function Home() {
   const authed = useIsAuthed();
 
   useEffect(() => {
-    if (authed) router.replace('/dashboard');
+    if (authed) router.replace('/portfolio');
   }, [authed, router]);
 
   // пока проверяем сессию или уже уходим в дашборд — пустой экран, без мигания кнопки
