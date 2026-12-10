@@ -5,7 +5,7 @@
 в базу; позицию открыли руками на том же счёте. Такую позицию никто не ведёт — у неё нет
 стопа и тейка бота, а при следующем входе Ghost Bot усреднит её.
 
-Раз в WATCH_INTERVAL_SEC для реальных ботов без открытой позиции (Bybit и Cryptorg с ключом
+Раз в WATCH_INTERVAL_SEC для реальных ботов без открытой позиции (Bybit, Bitget и Cryptorg с ключом
 Bybit) читаем позицию на бирже. Нашли — проблема «orphan» в bots-health → алерт в Telegram.
 Сам сторож ничего не закрывает: чья это позиция и что с ней делать, решает человек.
 
@@ -23,13 +23,13 @@ from app.services import exchange_issues
 logger = logging.getLogger(__name__)
 
 WATCH_INTERVAL_SEC = 120
-REAL_EXCHANGES = ("bybit", "cryptorg")
+REAL_EXCHANGES = ("bybit", "cryptorg", "bitget")
 
 GroupKey = Tuple[str, Optional[int], str, str]  # (биржа, аккаунт, монета, сторона)
 
 
 def group_key(bot) -> GroupKey:
-    account = bot.bybit_account_id if bot.exchange == "bybit" else bot.account_id
+    account = {"bybit": bot.bybit_account_id, "bitget": bot.exchange_account_id}.get(bot.exchange, bot.account_id)
     return bot.exchange, account, bot.symbol, bot.side
 
 

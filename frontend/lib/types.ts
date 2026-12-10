@@ -1,7 +1,7 @@
 // Типы ответов API kandle — зеркало схем backend/app/schemas/bot.py и routes/*accounts.py.
 // Меняешь схему на бэкенде — поправь и здесь.
 
-export type Exchange = 'cryptorg' | 'bybit' | 'paper';
+export type Exchange = 'cryptorg' | 'bybit' | 'bitget' | 'paper';
 export type Side = 'LONG' | 'SHORT';
 export type BotSide = Side | 'NEUTRAL';  // NEUTRAL — straddle
 export type BotType = 'pyramiding' | 'dca' | 'straddle';
@@ -102,6 +102,7 @@ export interface Bot {
   exchange: Exchange;
   account_id: number | null;
   bybit_account_id: number | null;
+  exchange_account_id?: number | null;
   limit_entry_price: number | null;
   straddle: StraddleState | null;
   created_at: string;
@@ -118,6 +119,7 @@ export interface BotPayload {
   exchange: Exchange;
   account_id: number | null;
   bybit_account_id: number | null;
+  exchange_account_id?: number | null;
 }
 
 export interface CryptorgAccount {

@@ -17,6 +17,7 @@ import {
   Cell,
 } from 'recharts';
 import { readyStrategiesApi, accountsApi, bybitAccountsApi } from '@/lib/api';
+import { terminalApi } from '@/lib/terminal';
 import Navbar from '@/components/Navbar';
 import PublicHeader from '@/components/PublicHeader';
 import { useIsAuthed } from '@/lib/useSession';
@@ -55,7 +56,7 @@ const signed = (v: number) => `${v >= 0 ? '+' : ''}${v}%`;
 function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: any; onClose: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [exchange, setExchange] = useState<'bybit' | 'cryptorg' | 'paper'>('bybit');
+  const [exchange, setExchange] = useState<'bybit' | 'cryptorg' | 'bitget' | 'paper'>('bybit');
   const [accountId, setAccountId] = useState<number | null>(null);
   const [deposit, setDeposit] = useState('');
 
@@ -67,7 +68,12 @@ function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: a
     queryKey: ['accounts'],
     queryFn: async () => (await accountsApi.getAll()).data,
   });
-  const accounts = exchange === 'bybit' ? bybitAccounts : cryptorgAccounts;
+  const { data: terminalAccounts = [] } = useQuery({
+    queryKey: ['terminal-accounts'],
+    queryFn: async () => (await terminalApi.accounts()).data,
+  });
+  const bitgetAccounts = terminalAccounts.filter(a => a.exchange === 'bitget');
+  const accounts = exchange === 'bybit' ? bybitAccounts : exchange === 'bitget' ? bitgetAccounts : cryptorgAccounts;
   // Бумажный режим: сделки виртуальные по живым ценам Bybit, аккаунт не нужен
   const isPaper = exchange === 'paper';
 
@@ -92,6 +98,7 @@ function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: a
         exchange,
         account_id: exchange === 'cryptorg' ? accountId : null,
         bybit_account_id: exchange === 'bybit' ? accountId : null,
+        exchange_account_id: exchange === 'bitget' ? accountId : null,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['bots'] });
@@ -119,14 +126,14 @@ function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: a
           <div>
             <label className="block text-xs text-gray-400 mb-1">Биржа</label>
             <div className="flex rounded overflow-hidden border border-gray-600">
-              {(['bybit', 'cryptorg', 'paper'] as const).map((ex) => (
+              {(['bybit', 'bitget', 'cryptorg', 'paper'] as const).map((ex) => (
                 <button
                   key={ex}
                   type="button"
                   onClick={() => { setExchange(ex); setAccountId(null); }}
                   className={`flex-1 py-1.5 text-sm ${exchange === ex ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'}`}
                 >
-                  {ex === 'bybit' ? 'Bybit' : ex === 'cryptorg' ? 'Cryptorg' : 'Бумажный'}
+                  {ex === 'bybit' ? 'Bybit' : ex === 'bitget' ? 'Bitget' : ex === 'cryptorg' ? 'Cryptorg' : 'Бумажный'}
                 </button>
               ))}
             </div>
@@ -142,8 +149,8 @@ function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: a
             <label className="block text-xs text-gray-400 mb-1">Аккаунт</label>
             {accounts.length === 0 ? (
               <p className="text-sm text-yellow-300">
-                Нет аккаунтов {exchange === 'bybit' ? 'Bybit' : 'Cryptorg'} —{' '}
-                <Link href={exchange === 'bybit' ? '/bybit-accounts' : '/accounts'} className="underline">добавьте аккаунт</Link>
+                Нет аккаунтов {exchange === 'bybit' ? 'Bybit' : exchange === 'bitget' ? 'Bitget' : 'Cryptorg'} —{' '}
+                <Link href={`/exchanges?tab=${exchange}`} className="underline">добавьте аккаунт</Link>
               </p>
             ) : (
               <select

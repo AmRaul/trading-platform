@@ -372,8 +372,8 @@ function Terminal() {
             {state?.balance_error && <div className="text-red-400">{state.balance_error}</div>}
           </div>
           {accounts.length === 0 ? (
-            <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ Bybit с правом торговли (без вывода) в разделе Bybit Accounts
-              или аккаунт Cryptorg в Accounts, или подключите Bitget кнопкой «+ Bitget». Для пробы — ключ testnet Bybit.</div>
+            <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ биржи с правом торговли (без вывода) в Exchange Accounts
+              (Bybit, Bitget, Cryptorg) или подключите Bitget кнопкой «+ Bitget». Для пробы — ключ testnet Bybit.</div>
           ) : (
             <>
               {account?.warning && <div className="text-xs text-amber-400">{account.warning}</div>}

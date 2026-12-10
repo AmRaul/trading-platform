@@ -167,9 +167,10 @@ async def test_journal_failure_does_not_break_trading(monkeypatch, ex):
     db.rollback.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_bitget_has_no_bot_guard():
-    assert await t.bot_guard(MagicMock(), _user(), "bitget", 1, "SOLUSDT", "LONG") is None
+def test_bitget_bots_bound_by_exchange_account():
+    assert t._account_col("bitget") is t.Bot.exchange_account_id
+    assert t._account_col("bybit") is t.Bot.bybit_account_id
+    assert t._account_col("cryptorg") is t.Bot.account_id
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { botsApi, accountsApi, bybitAccountsApi } from '@/lib/api';
+import BitgetAccountSelect from '@/components/BitgetAccountSelect';
 import type { Bot, BotPayload, BotSide, BybitAccount, CryptorgAccount, Exchange } from '@/lib/types';
 import EntrySignalFields from './EntrySignalFields';
 import StraddleFields, { STRADDLE_DEFAULTS, toStraddle } from './StraddleFields';
@@ -12,6 +13,7 @@ export default function EditBotModal({ bot, onClose }: { bot: Bot; onClose: () =
   const [exchange, setExchange] = useState<Exchange>(bot.exchange ?? 'cryptorg');
   const [accountId, setAccountId] = useState<number | null>(bot.account_id ?? null);
   const [bybitAccountId, setBybitAccountId] = useState<number | null>(bot.bybit_account_id ?? null);
+  const [bitgetAccountId, setBitgetAccountId] = useState<number | null>(bot.exchange_account_id ?? null);
   const [formData, setFormData] = useState({
     name: bot.name,
     symbol: bot.symbol,
@@ -67,6 +69,7 @@ export default function EditBotModal({ bot, onClose }: { bot: Bot; onClose: () =
       exchange,
       account_id: exchange === 'cryptorg' ? accountId : null,
       bybit_account_id: exchange === 'bybit' ? bybitAccountId : null,
+      exchange_account_id: exchange === 'bitget' ? bitgetAccountId : null,
     });
   };
 
@@ -128,6 +131,11 @@ export default function EditBotModal({ bot, onClose }: { bot: Bot; onClose: () =
                   Bybit
                 </button>
                 <button type="button"
+                  onClick={() => setExchange('bitget')}
+                  className={`flex-1 py-1.5 text-xs font-medium transition-colors ${exchange === 'bitget' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400 hover:bg-gray-600'}`}>
+                  Bitget
+                </button>
+                <button type="button"
                   onClick={() => setExchange('paper')}
                   className={`flex-1 py-1.5 text-xs font-medium transition-colors ${exchange === 'paper' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400 hover:bg-gray-600'}`}>
                   Бумажный
@@ -148,6 +156,8 @@ export default function EditBotModal({ bot, onClose }: { bot: Bot; onClose: () =
                   ))}
                 </select>
               </div>
+            ) : exchange === 'bitget' ? (
+              <BitgetAccountSelect value={bitgetAccountId} onChange={setBitgetAccountId} />
             ) : exchange === 'bybit' ? (
               <div className="col-span-2">
                 <label className="block text-xs text-gray-400 mb-1">Аккаунт Bybit</label>

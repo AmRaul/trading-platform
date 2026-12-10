@@ -26,7 +26,7 @@ const price = (v: number | null | undefined) =>
   v === null || v === undefined ? '—' : v.toLocaleString('ru-RU', { maximumFractionDigits: v >= 100 ? 2 : 6 });
 const pnlClass = (v: number | null | undefined) =>
   v === null || v === undefined ? 'text-gray-400' : v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-300';
-const KIND: Record<string, string> = { bybit: 'Bybit', cryptorg: 'Cryptorg', paper: 'Бумага' };
+const KIND: Record<string, string> = { bybit: 'Bybit', bitget: 'Bitget', cryptorg: 'Cryptorg', paper: 'Бумага' };
 
 function Stat({ label, value, cls = '' }: { label: string; value: string; cls?: string }) {
   return (
@@ -146,7 +146,7 @@ export default function ExchangesSection() {
           </div>
 
           {data.accounts.length === 0 && (
-            <p className="text-gray-500 text-sm mb-4">Биржевых аккаунтов нет — добавьте в Setup → Accounts или Bybit Accounts.</p>
+            <p className="text-gray-500 text-sm mb-4">Биржевых аккаунтов нет — добавьте в Setup → Exchange Accounts.</p>
           )}
           <div className="grid gap-4">
             {data.accounts.map(a => <AccountCard key={`${a.kind}-${a.id}`} a={a} />)}

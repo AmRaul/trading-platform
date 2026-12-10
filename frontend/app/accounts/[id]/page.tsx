@@ -50,7 +50,7 @@ export default function AccountExchangePage() {
     <div className="min-h-screen bg-gray-900 text-white">
       <Navbar />
       <div className="max-w-6xl mx-auto px-4 py-8">
-        <Link href="/accounts" className="inline-flex items-center gap-1 text-sm text-gray-400 hover:text-white mb-4">
+        <Link href="/exchanges?tab=cryptorg" className="inline-flex items-center gap-1 text-sm text-gray-400 hover:text-white mb-4">
           <ArrowLeft size={14} /> Аккаунты
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-2">

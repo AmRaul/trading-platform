@@ -8,9 +8,10 @@ class Bot(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
-    exchange = Column(String, default="cryptorg", nullable=False)  # cryptorg | bybit | paper (бумажная торговля)
+    exchange = Column(String, default="cryptorg", nullable=False)  # cryptorg | bybit | bitget | paper (бумажная торговля)
     account_id = Column(Integer, ForeignKey("cryptorg_accounts.id"), nullable=True)
     bybit_account_id = Column(Integer, ForeignKey("bybit_accounts.id"), nullable=True)
+    exchange_account_id = Column(Integer, ForeignKey("exchange_accounts.id"), nullable=True)  # bitget
     name = Column(String, nullable=False)
     symbol = Column(String, nullable=False, index=True)  # e.g. BTCUSDT
     side = Column(String, nullable=False)  # LONG or SHORT; straddle — NEUTRAL

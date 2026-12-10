@@ -275,15 +275,16 @@ class BitgetTerminalAdapter:
 
     async def set_stops(self, symbol: str, side: str, stop_loss: Optional[float],
                         take_profit: Optional[float]) -> Dict:
-        """SL/TP позиции: None — не менять, 0 — снять (отмена план-ордера pos_loss / pos_profit этой стороны)."""
-        hold = side.lower()
+        """SL/TP позиции: None — не менять, 0 — снять (отмена план-ордера pos_loss / pos_profit этой стороны).
+        holdSide: в хедже long/short, в одностороннем режиме buy/sell."""
+        hold = side.lower() if self._hedged is not False else {"long": "buy", "short": "sell"}[side.lower()]
         try:
             market = await self._market(symbol)
             for value, plan in ((stop_loss, "pos_loss"), (take_profit, "pos_profit")):
                 if value == 0:
                     for p in await self._plan_tpsl():
                         if (p.get("symbol") == symbol and p.get("planType") == plan
-                                and (p.get("posSide") or p.get("holdSide")) == hold):
+                                and (p.get("posSide") or p.get("holdSide")) in (hold, side.lower())):
                             await self._ex.private_mix_post_v2_mix_order_cancel_plan_order({
                                 "symbol": symbol, "productType": PRODUCT, "marginCoin": COIN,
                                 "orderIdList": [{"orderId": p.get("orderId")}], "planType": plan})

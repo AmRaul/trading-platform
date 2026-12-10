@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.models import User, Bot, Position, Order, Trade
 from app.models.cryptorg_account import CryptorgAccount
 from app.models.bybit_account import BybitAccount
+from app.models.exchange_account import ExchangeAccount
 from app.schemas.bot import BotCreate, BotUpdate, BotResponse, OpenPositionData
 from app.api.deps import get_current_user
 from app.services.cryptorg import cryptorg_client
@@ -100,6 +101,7 @@ async def get_bots(
             exchange=bot.exchange,
             account_id=bot.account_id,
             bybit_account_id=bot.bybit_account_id,
+            exchange_account_id=bot.exchange_account_id,
             limit_entry_price=bot.limit_entry_price,
             forward_test=bot.forward_test,
             straddle=live_states.get(bot.id, {}).get("straddle") or bot.runtime_state,
@@ -151,8 +153,10 @@ async def validate_bot_accounts(
     exchange: str,
     account_id: Optional[int],
     bybit_account_id: Optional[int],
+    exchange_account_id: Optional[int] = None,
 ) -> None:
-    """Аккаунты бота должны принадлежать пользователю; bybit требует bybit_account_id."""
+    """Аккаунты бота должны принадлежать пользователю; bybit требует bybit_account_id,
+    bitget — exchange_account_id (счёт Bitget из терминала)."""
     if account_id is not None:
         acc_result = await db.execute(
             select(CryptorgAccount).where(
@@ -173,8 +177,21 @@ async def validate_bot_accounts(
         if not bybit_acc_result.scalar_one_or_none():
             raise HTTPException(status_code=404, detail="Bybit account not found")
 
+    if exchange_account_id is not None:
+        await _check_bitget_account(db, user, exchange_account_id)
+
     if exchange == "bybit" and bybit_account_id is None:
         raise HTTPException(status_code=400, detail="exchange=bybit requires bybit_account_id")
+    if exchange == "bitget" and exchange_account_id is None:
+        raise HTTPException(status_code=400, detail="exchange=bitget requires exchange_account_id")
+
+
+async def _check_bitget_account(db: AsyncSession, user: User, account_id: int) -> None:
+    acc = (await db.execute(select(ExchangeAccount).where(
+        ExchangeAccount.id == account_id, ExchangeAccount.user_id == user.id,
+        ExchangeAccount.exchange == "bitget"))).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Bitget account not found")
 
 
 @router.post("/", response_model=BotResponse)
@@ -187,7 +204,8 @@ async def create_bot(
     from app.api.routes.me import ensure_bot_capacity
     await ensure_bot_capacity(db, current_user)
     await validate_bot_accounts(
-        db, current_user, bot_data.exchange, bot_data.account_id, bot_data.bybit_account_id
+        db, current_user, bot_data.exchange, bot_data.account_id, bot_data.bybit_account_id,
+        bot_data.exchange_account_id,
     )
 
     bot = Bot(
@@ -195,6 +213,7 @@ async def create_bot(
         exchange=bot_data.exchange,
         account_id=bot_data.account_id,
         bybit_account_id=bot_data.bybit_account_id,
+        exchange_account_id=bot_data.exchange_account_id,
         name=bot_data.name,
         symbol=bot_data.symbol,
         side=bot_data.side,
@@ -274,11 +293,18 @@ async def update_bot(
                 raise HTTPException(status_code=404, detail="Bybit account not found")
         bot.bybit_account_id = bot_data.bybit_account_id
 
+    if 'exchange_account_id' in bot_data.model_fields_set:
+        if bot_data.exchange_account_id is not None:
+            await _check_bitget_account(db, current_user, bot_data.exchange_account_id)
+        bot.exchange_account_id = bot_data.exchange_account_id
+
     if bot_data.exchange is not None:
         bot.exchange = bot_data.exchange
 
     if bot.exchange == "bybit" and bot.bybit_account_id is None:
         raise HTTPException(status_code=400, detail="exchange=bybit requires bybit_account_id")
+    if bot.exchange == "bitget" and bot.exchange_account_id is None:
+        raise HTTPException(status_code=400, detail="exchange=bitget requires exchange_account_id")
 
     await db.commit()
     await db.refresh(bot)
