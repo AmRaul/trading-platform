@@ -30,34 +30,6 @@ def _session_response(response: Response, request: Request, user: User) -> dict:
     _set_refresh_cookie(response, request, user)
     return {"access_token": create_access_token(data={"sub": user.username}), "token_type": "bearer"}
 
-SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-# Изменения на signals./backtester., доступные любому вошедшему: расчёты, а не правка общих данных
-USER_WRITE_PATHS = ("/api/run-backtest", "/api/download-data", "/api/current-price", "/api/optimize/start")
-
-
-def proxy_access_allowed(user: User, method: str, uri: str) -> bool:
-    """Чтение — любому вошедшему; изменение общих данных (стратегии сигналов, символы,
-    история бэктестов) — только админу. Сервисы signals и backtester общие для всех
-    пользователей, своих проверок у них нет."""
-    if method.upper() in SAFE_METHODS:
-        return True
-    path = uri.split("?", 1)[0]
-    if any(path == p or path.startswith(p + "/") for p in USER_WRITE_PATHS):
-        return True
-    return is_admin(user)
-
-
-@router.get("/verify", status_code=204)
-async def verify_for_proxy(request: Request, current_user: User = Depends(get_current_user)):
-    """Для nginx auth_request перед signals./backtester.: 204 — пропустить, 401/403 — нет.
-    Метод и путь исходного запроса nginx передаёт в X-Original-Method / X-Original-URI."""
-    method = request.headers.get("X-Original-Method", "GET")
-    uri = request.headers.get("X-Original-URI", "/")
-    if not proxy_access_allowed(current_user, method, uri):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Изменение общих данных — только админу")
-    return Response(status_code=204)
-
-
 def _client_ip(request: Request) -> str:
     # за nginx реальный адрес — в X-Real-IP (deploy/nginx); иначе адрес соединения
     return request.headers.get("X-Real-IP") or (request.client.host if request.client else "?")

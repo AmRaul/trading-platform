@@ -3,7 +3,7 @@
 Pipeline: `.github/workflows/deploy.yml`. PR → tests + builds. Push to `main` → tests, push images to GHCR, deploy.
 
 ## 1. DNS
-A-records → server IP: `@`, `backtester`, `logs`.
+A-records → server IP: `@`, `logs`.
 On Cloudflare: proxy OFF (grey cloud) until certbot has issued certs, then SSL mode **Full (strict)**.
 
 ## 2. SSH key for GitHub Actions (on your machine)
@@ -30,7 +30,6 @@ Secrets:
 | SSH_USER | `deploy` |
 | SSH_KEY | contents of `~/.ssh/trading_deploy` (private) |
 | DB_USER, DB_PASSWORD | main Postgres |
-| BACKTESTER_DB_PASSWORD | backtester Postgres |
 | SECRET_KEY | JWT secret |
 | ENCRYPTION_KEY | Fernet key — **must be the same as on the old server**, otherwise stored Bybit API keys can't be decrypted |
 | ADMIN_USERNAME | admin login |

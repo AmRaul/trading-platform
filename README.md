@@ -45,10 +45,10 @@ Live-цены в любом случае идут из публичных WebSoc
        │                     ├◀──── services/alerter (health → Telegram)
        │                     └◀──── services/mcp (kandle MCP для Claude)
        │
-       └────────▶ services/backtester (бэктест стратегий) — своя БД (backtester)
+       └────────▶ services/backtester (движок гипотез, только для backend)
 ```
 
-Frontend обращается к двум backend-URL напрямую из браузера (`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_BACKTESTER_URL`). Сервисы друг про друга не знают, кроме backend ↔ price-tracker (Redis) и alerter/MCP → backend (HTTP API). `backtester.` закрыт nginx `auth_request` — нужен вход в kandle.
+Frontend обращается только к backend (`NEXT_PUBLIC_API_URL`). Сервисы друг про друга не знают, кроме backend ↔ price-tracker (Redis) и alerter/MCP → backend (HTTP API). Движок гипотез наружу не открыт — к нему ходит backend по docker-сети.
 
 ### backend/ — Execution Service
 
@@ -99,7 +99,7 @@ Frontend обращается к двум backend-URL напрямую из бр
 
 ### services/backtester/
 
-Отдельное Flask-приложение с CLI и веб-UI для бэктестинга стратегий (Long/Short DCA + martingale, EMA/RSI/ADX-фильтры, MRC — Mean Reversion Channel) на исторической OHLCV-истории через CCXT. Своя БД (`backtester`), свои миграции. Встроен также как страница внутри основного Next.js-фронтенда (`frontend/app/backtester`). Подробнее — `services/backtester/README.md`. В compose ограничен (1 ядро, 1.5 ГБ, низкий приоритет CPU), чтобы тяжёлый бэктест не тормозил ботов. **Гипотезы** (`hypothesis_runner.py`, `/api/research/*`): вариации готовых стратегий (шорт альтов, MRC DCA) против базы на тех же данных — тот же исследовательский движок (`research/`, у шорта — `PositionCalculator` бота), меняются только параметры из белого списка, комиссия и funding всегда; нет истории на сервере — скачивается 15m с Bybit. Журнал и правила — в бэкенде (`api/routes/research.py`, таблица `hypotheses`): гипотеза и критерий до прогона, сначала только обучающий период (2021-01 → 2024-07), отложенный (2024-07 → 2026-10) — один раз после решения, счётчик попыток идеи, не больше 3 прогонов одновременно и 20 в сутки. Образ собирается из корня репозитория (`Dockerfile.web` + `Dockerfile.web.dockerignore`) — в нём `backend/app/domain/trading`. Бэктесты идут через очередь (`backtest_queue.py`): по одному за раз (`BACKTEST_MAX_PARALLEL`), скачивание данных — до двух (`DOWNLOAD_MAX_PARALLEL`), остальные ждут по порядку, место в очереди видно в статусе; оптимизации — своя очередь, по одной. Redis не нужен: бэктестер — один процесс.
+Исследовательский движок: HTTP API журнала гипотез (`research_api.py`) для backend (`/api/research/*` → kandle MCP), наружу не открыт, своей БД нет. **Гипотезы** (`hypothesis_runner.py`): вариации готовых стратегий (шорт альтов, MRC DCA, тренд-лонг) против базы на тех же данных — движки из `research/` (у шорта — `PositionCalculator` бота), меняются только параметры из белого списка, комиссия и funding всегда; нет истории на сервере — скачивается 15m с Bybit. Журнал и правила — в бэкенде (`api/routes/research.py`, таблица `hypotheses`): гипотеза и критерий до прогона, сначала только обучающий период (2021-01 → 2024-07), отложенный (2024-07 → 2026-10) — один раз после решения, счётчик попыток идеи, не больше 3 прогонов одновременно и 20 в сутки. Прогоны по очереди (`backtest_queue.py`). В compose ограничен (1 ядро, 1.5 ГБ, низкий приоритет CPU), чтобы не тормозить ботов. Образ собирается из корня репозитория (`Dockerfile.web` + `Dockerfile.web.dockerignore`). Подробнее — `services/backtester/README.md`.
 
 ### services/alerter/
 
@@ -133,7 +133,6 @@ Next.js 14 (App Router) + TypeScript + Tailwind + TanStack Query.
 | `settings` | Настройки: личный Telegram (подключить, что присылать), смена пароля, лимит ботов |
 | `terminal` | Ручная торговля (Bybit, Bitget, Cryptorg): график с индикаторами, стакан, ордера, журнал; панель «Скринер» — волатильные монеты топ-50 Bybit (`GET /api/terminal/screener`) |
 | `exchanges` | Ключи бирж: вкладки Bybit, Bitget, Cryptorg (`/accounts`, `/bybit-accounts` перенаправляют сюда) |
-| `backtester` | Запуск и мониторинг бэктестов |
 | `login` | Вход / заявка на регистрацию |
 
 ## Быстрый старт (docker compose)
@@ -269,7 +268,7 @@ IDLE ──(лимит)──▶ WAITING ──┐
 
 **Backend:** FastAPI, SQLAlchemy 2.0 (async), PostgreSQL 16, Redis 7, pybit, aiohttp
 **Frontend:** Next.js 14, TypeScript, Tailwind CSS, TanStack Query, Zustand
-**Backtester:** Flask, CCXT, `ta` (индикаторы)
+**Движок гипотез:** Flask, pandas, `ta` (индикаторы)
 **Инфраструктура:** Docker Compose, nginx, Grafana + Loki + Promtail (логи), GitHub Actions (тесты → GHCR → деплой по SSH), Telegram (алерты, бэкапы)
 
 ## Документация по модулям
@@ -278,6 +277,4 @@ IDLE ──(лимит)──▶ WAITING ──┐
 - [`services/backup/README.md`](services/backup/README.md) — бэкапы: настройка и восстановление
 - [`services/mcp/README.md`](services/mcp/README.md) — kandle MCP: установка, удалённый режим
 - [`TODO/`](TODO/) — планы и исследования: форвард-тест (`7`), MCP (`8`), ревью архитектуры (`9`)
-- [`services/backtester/README.md`](services/backtester/README.md) — бэктестер: CLI, конфиги, стратегии
-- [`services/backtester/README_PINE_STRATEGY.md`](services/backtester/README_PINE_STRATEGY.md) — standalone TradingView Pine-стратегия
-- [`services/backtester/migrations/README.md`](services/backtester/migrations/README.md) — миграции БД бэктестера
+- [`services/backtester/README.md`](services/backtester/README.md) — движок гипотез и исследовательские скрипты

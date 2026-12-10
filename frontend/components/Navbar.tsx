@@ -24,7 +24,6 @@ const NAV_GROUPS = [
     label: 'Setup',
     links: [
       { href: '/exchanges', label: 'Exchange Accounts' },
-      { href: '/backtester', label: 'Backtester' },
       { href: '/settings', label: 'Settings' },
     ],
   },

@@ -218,33 +218,6 @@ services:
       options:
         tag: "trading_price_tracker"
 
-  backtester-postgres:
-    image: postgres:15-alpine
-    container_name: backtester_postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: backtester
-      POSTGRES_USER: ${BACKTESTER_DB_USER:-backtester}
-      POSTGRES_PASSWORD: ${BACKTESTER_DB_PASSWORD:-changeme}
-      PGDATA: /var/lib/postgresql/data/pgdata
-    ports:
-      - "127.0.0.1:5433:5432"
-    volumes:
-      - backtester_postgres_data:/var/lib/postgresql/data
-      - ./services/backtester/init-db.sql:/docker-entrypoint-initdb.d/init.sql
-    networks:
-      - trading_network
-    healthcheck:
-      test:
-        - "CMD-SHELL"
-        - |
-          pg_isready -U ${BACKTESTER_DB_USER:-backtester} && \
-          psql -U ${BACKTESTER_DB_USER:-backtester} -d backtester -tAc "SELECT EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name = 'backtester');" | grep -q 't'
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-
   backtester-web:
     image: ${BACKTESTER_IMAGE:-ghcr.io/amraul/trading-platform-backtester-web:latest}
     build:
@@ -252,27 +225,18 @@ services:
       dockerfile: services/backtester/Dockerfile.web
     container_name: backtester_web
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8010:8000"
+    # наружу не открыт: к движку гипотез ходит только бэкенд по docker-сети (backtester-web:8000)
     volumes:
       - ./services/backtester/data:/app/data
-      - ./services/backtester/reports:/app/reports
-      - ./services/backtester/logs:/app/logs
       - ./services/backtester/results:/app/results
     environment:
       - PYTHONUNBUFFERED=1
-      - FLASK_ENV=production
-      - DATABASE_URL=postgresql+psycopg2://${BACKTESTER_DB_USER:-backtester}:${BACKTESTER_DB_PASSWORD:-changeme}@backtester-postgres:5432/backtester
-      - CORS_ALLOWED_ORIGINS=${BACKTESTER_CORS_ORIGINS:-http://localhost:3000}
     # Тяжёлый прогон/оптимизация не должны отнимать процессор и память у ботов (VPS 2 vCPU / 4 ГБ):
     # не больше одного ядра и 1.5 ГБ, а при конкуренции за CPU бэкенд в приоритете (cpu_shares).
     cpus: 1.0
     mem_limit: 1536m
     memswap_limit: 1536m
     cpu_shares: 256
-    depends_on:
-      backtester-postgres:
-        condition: service_healthy
     networks:
       - trading_network
     logging:
@@ -338,5 +302,4 @@ volumes:
   redis_data:
   loki_data:
   grafana_data:
-  backtester_postgres_data:
   backups_data:

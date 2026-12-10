@@ -3,23 +3,16 @@ import { getAccessToken, goToLogin, refreshAccessToken } from './auth';
 import type { Bot, BotPayload, BotsChart } from './types';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-const BACKTESTER_URL = process.env.NEXT_PUBLIC_BACKTESTER_URL || 'http://localhost:8010';
 
 export const api = axios.create({
   baseURL: API_URL,
   headers: { 'Content-Type': 'application/json' },
 });
 
-export const backtesterApi2 = axios.create({
-  baseURL: BACKTESTER_URL,
-  headers: { 'Content-Type': 'application/json' },
-});
-
-// Токен kandle — в оба API: backtester. закрыт nginx-проверкой
-// этого же токена (auth_request → /api/auth/verify)
+// Токен kandle — в каждый запрос к API
 type RetriableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
 
-for (const client of [api, backtesterApi2]) {
+for (const client of [api]) {
   client.interceptors.request.use(async (config) => {
     if (config.url?.startsWith('/api/auth/')) return config;  // вход/обновление — без Bearer
     const token = await getAccessToken();
@@ -155,14 +148,6 @@ export const readyStrategiesApi = {
     bybit_account_id?: number | null;
     exchange_account_id?: number | null;
   }) => api.post(`/api/ready-strategies/${slug}/launch`, data),
-};
-
-// Backtester API — backtester-web service
-export const backtestApi = {
-  run: (config: object) => backtesterApi2.post('/api/run-backtest', config),
-  getStatus: (taskId: string) => backtesterApi2.get(`/api/backtest-status/${taskId}`),
-  getResults: (taskId: string) => backtesterApi2.get(`/api/backtest-results/${taskId}`),
-  getHistory: (limit = 50) => backtesterApi2.get('/api/backtest-history', { params: { limit } }),
 };
 
 // Accounts API

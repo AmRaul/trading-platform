@@ -84,7 +84,7 @@ jobs:
           cache: pip
           cache-dependency-path: services/backtester/requirements.txt
       - run: pip install -r services/backtester/requirements.txt
-      - run: cd services/backtester && pytest test_indicators.py test_backtest_queue.py -q
+      - run: cd services/backtester && pytest test_indicators.py test_backtest_queue.py test_research_api.py -q
 
   test-mcp:
     name: Tests · kandle-mcp
@@ -196,7 +196,6 @@ jobs:
           build-args: |
             NEXT_PUBLIC_API_URL=https://${{ vars.DOMAIN }}
             NEXT_PUBLIC_WS_URL=wss://${{ vars.DOMAIN }}
-            NEXT_PUBLIC_BACKTESTER_URL=https://backtester.${{ vars.DOMAIN }}
 
   deploy:
     name: Deploy
@@ -250,7 +249,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
-          source: "docker-compose.yml,monitoring/,services/backtester/init-db.sql"
+          source: "docker-compose.yml,monitoring/"
           target: /opt/trading-platform
 
       - name: Write .env, pull, restart
@@ -263,7 +262,6 @@ jobs:
           DOMAIN: ${{ vars.DOMAIN }}
           DB_USER: ${{ secrets.DB_USER }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          BACKTESTER_DB_PASSWORD: ${{ secrets.BACKTESTER_DB_PASSWORD }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
@@ -280,7 +278,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
-          envs: IMAGE_PREFIX,TAG,GHCR_USER,GHCR_TOKEN,DOMAIN,DB_USER,DB_PASSWORD,BACKTESTER_DB_PASSWORD,SECRET_KEY,ENCRYPTION_KEY,ADMIN_USERNAME,GRAFANA_PASSWORD,KANDLE_MCP_USERNAME,KANDLE_MCP_PASSWORD,KANDLE_MCP_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,TELEGRAM_BACKUP_CHAT_ID,BACKUP_PASSPHRASE,TRADER_IMAGE
+          envs: IMAGE_PREFIX,TAG,GHCR_USER,GHCR_TOKEN,DOMAIN,DB_USER,DB_PASSWORD,SECRET_KEY,ENCRYPTION_KEY,ADMIN_USERNAME,GRAFANA_PASSWORD,KANDLE_MCP_USERNAME,KANDLE_MCP_PASSWORD,KANDLE_MCP_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,TELEGRAM_BACKUP_CHAT_ID,BACKUP_PASSPHRASE,TRADER_IMAGE
           script_stop: true
           script: |
             set -euo pipefail
@@ -304,9 +302,6 @@ jobs:
             CRYPTORG_BASE_URL='https://api2.cryptorg.net'
             BACKEND_CORS_ORIGINS='["https://${DOMAIN}"]'
             PRICE_TRACKER_URL='http://price-tracker:8010'
-            BACKTESTER_DB_USER='backtester'
-            BACKTESTER_DB_PASSWORD='${BACKTESTER_DB_PASSWORD}'
-            BACKTESTER_CORS_ORIGINS='https://${DOMAIN}'
             GRAFANA_PASSWORD='${GRAFANA_PASSWORD}'
             BACKEND_IMAGE='${IMAGE_PREFIX}-execution:${TAG}'
             TRADER_IMAGE='${TRADER_IMAGE}'
