@@ -146,7 +146,7 @@ export default function ExchangesSection() {
           </div>
 
           {data.accounts.length === 0 && (
-            <p className="text-gray-500 text-sm mb-4">Биржевых аккаунтов нет — добавьте в Setup → Accounts или Bybit Accounts.</p>
+            <p className="text-gray-500 text-sm mb-4">Биржевых аккаунтов нет — добавьте в Setup → Exchange Accounts.</p>
           )}
           <div className="grid gap-4">
             {data.accounts.map(a => <AccountCard key={`${a.kind}-${a.id}`} a={a} />)}

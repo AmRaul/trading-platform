@@ -150,8 +150,7 @@ function LaunchModal({ strategy, variant, onClose }: { strategy: any; variant: a
             {accounts.length === 0 ? (
               <p className="text-sm text-yellow-300">
                 Нет аккаунтов {exchange === 'bybit' ? 'Bybit' : exchange === 'bitget' ? 'Bitget' : 'Cryptorg'} —{' '}
-                <Link href={exchange === 'bybit' ? '/bybit-accounts' : exchange === 'bitget' ? '/terminal' : '/accounts'} className="underline">
-                  {exchange === 'bitget' ? 'подключите в терминале («+ Bitget»)' : 'добавьте аккаунт'}</Link>
+                <Link href={`/exchanges?tab=${exchange}`} className="underline">добавьте аккаунт</Link>
               </p>
             ) : (
               <select

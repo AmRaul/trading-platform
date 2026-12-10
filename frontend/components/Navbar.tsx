@@ -33,8 +33,7 @@ const NAV_GROUPS = [
   {
     label: 'Setup',
     links: [
-      { href: '/accounts', label: 'Cryptorg Accounts' },
-      { href: '/bybit-accounts', label: 'Bybit Accounts' },
+      { href: '/exchanges', label: 'Exchange Accounts' },
       { href: '/backtester', label: 'Backtester' },
       { href: '/settings', label: 'Settings' },
     ],

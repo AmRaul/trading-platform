@@ -22,7 +22,7 @@ export default function BitgetAccountSelect({ value, onChange, className }: {
         {bitget.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
       </select>
       <p className="text-[11px] text-gray-500 mt-1">
-        {bitget.length === 0 ? <>Нет счетов Bitget — подключите в <Link href="/terminal" className="underline">терминале</Link> («+ Bitget»). </> : null}
+        {bitget.length === 0 ? <>Нет счетов Bitget — <Link href="/exchanges?tab=bitget" className="underline">добавьте в Exchange Accounts</Link>. </> : null}
         Бот работает в режиме хеджа (терминал включает его сам). Цены и сигналы — с Bybit, ордера — на Bitget.
       </p>
     </div>
