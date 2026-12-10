@@ -1,11 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import type { Side, TerminalOrder, TerminalPosition, TerminalState } from '@/lib/terminal';
+import type { Capabilities, Side, TerminalOrder, TerminalPosition, TerminalState } from '@/lib/terminal';
 import { fmtPrice, fmtUsd } from '@/lib/terminal';
 
 interface Props {
   state: TerminalState | undefined;
+  caps: Capabilities;
   onSelectSymbol: (s: string) => void;
   onClose: (p: TerminalPosition, fraction: number) => void;
   onEditStops: (p: TerminalPosition) => void;
@@ -16,7 +17,7 @@ const sideCls = (s: Side) => (s === 'LONG' ? 'text-[#5fe3bd]' : 'text-[#f47b69]'
 const KIND: Record<string, string> = { StopLoss: 'стоп', TakeProfit: 'тейк', PartialStopLoss: 'стоп', PartialTakeProfit: 'тейк',
   TrailingStop: 'трейлинг', Stop: 'условный' };
 
-export default function AccountTabs({ state, onSelectSymbol, onClose, onEditStops, onCancel }: Props) {
+export default function AccountTabs({ state, caps, onSelectSymbol, onClose, onEditStops, onCancel }: Props) {
   const [tab, setTab] = useState<'pos' | 'ord'>('pos');
   const positions = state?.positions ?? [];
   const orders = state?.orders ?? [];
@@ -60,7 +61,7 @@ export default function AccountTabs({ state, onSelectSymbol, onClose, onEditStop
                       {p.bot ? <span className="text-gray-500">через бота</span> : (
                         <span className="inline-flex gap-1">
                           <button onClick={() => onEditStops(p)} className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">SL/TP</button>
-                          <button onClick={() => onClose(p, 0.5)} className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">50%</button>
+                          {caps.partial_close && <button onClick={() => onClose(p, 0.5)} className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">50%</button>}
                           <button onClick={() => onClose(p, 1)} className="px-2 py-0.5 rounded bg-[#28161a] text-[#f47b69] hover:bg-[#3a1d22]">Закрыть</button>
                         </span>
                       )}
@@ -88,7 +89,7 @@ export default function AccountTabs({ state, onSelectSymbol, onClose, onEditStop
                     <td className={td}>{o.qty ?? '—'}</td>
                     <td className={td}>{o.filled_qty ?? 0}</td>
                     <td className={`${td} text-right`}>
-                      {o.kind ? <span className="text-gray-500">SL/TP позиции</span> : (
+                      {o.kind ? <span className="text-gray-500">SL/TP позиции</span> : !caps.cancel ? <span className="text-gray-500">—</span> : (
                         <button onClick={() => onCancel(o)} className="px-2 py-0.5 rounded bg-[#152025] hover:bg-[#1c2a30]">Отменить</button>
                       )}
                     </td>

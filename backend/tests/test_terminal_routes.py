@@ -22,7 +22,7 @@ def ex(monkeypatch):
     adapter.close = AsyncMock(return_value={"success": True})
     adapter.set_stops = AsyncMock(return_value={"success": True})
     adapter.mark_price = AsyncMock(return_value=100.0)
-    monkeypatch.setattr(t, "terminal_for", lambda a: adapter)
+    monkeypatch.setattr(t, "terminal_for", lambda exchange, a: adapter)
     return adapter
 
 
@@ -37,7 +37,7 @@ async def test_order_on_bot_position_refused(monkeypatch, ex):
     monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=_bot()))
     body = t.OrderIn(symbol="solusdt", side="short", amount_usdt=100)
     with pytest.raises(HTTPException) as e:
-        await t.place_order(7, body, db=AsyncMock(), current_user=_user())
+        await t.place_order("bybit", 7, body, db=AsyncMock(), current_user=_user())
     assert e.value.status_code == 409 and "#27" in e.value.detail
     ex.place.assert_not_called()
 
@@ -46,9 +46,9 @@ async def test_order_on_bot_position_refused(monkeypatch, ex):
 async def test_close_and_stops_on_bot_position_refused(monkeypatch, ex):
     monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=_bot()))
     with pytest.raises(HTTPException):
-        await t.close_position(7, t.CloseIn(symbol="SOLUSDT", side="SHORT"), db=AsyncMock(), current_user=_user())
+        await t.close_position("bybit", 7, t.CloseIn(symbol="SOLUSDT", side="SHORT"), db=AsyncMock(), current_user=_user())
     with pytest.raises(HTTPException):
-        await t.set_stops(7, t.StopsIn(symbol="SOLUSDT", side="SHORT", stop_loss=110), db=AsyncMock(),
+        await t.set_stops("bybit", 7, t.StopsIn(symbol="SOLUSDT", side="SHORT", stop_loss=110), db=AsyncMock(),
                           current_user=_user())
     ex.close.assert_not_called()
     ex.set_stops.assert_not_called()
@@ -58,7 +58,7 @@ async def test_close_and_stops_on_bot_position_refused(monkeypatch, ex):
 async def test_order_normalized_and_sent(monkeypatch, ex):
     monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=None))
     body = t.OrderIn(symbol=" solusdt ", side="long", order_type="LIMIT", amount_usdt=100, price=95)
-    res = await t.place_order(7, body, db=AsyncMock(), current_user=_user())
+    res = await t.place_order("bybit", 7, body, db=AsyncMock(), current_user=_user())
     assert res["order_id"] == "o1"
     req = ex.place.call_args.args[0]
     assert (req.symbol, req.side, req.order_type) == ("SOLUSDT", "LONG", "limit")
@@ -69,7 +69,7 @@ async def test_exchange_error_is_400(monkeypatch, ex):
     monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=None))
     ex.place.return_value = {"success": False, "error": "недостаточно средств"}
     with pytest.raises(HTTPException) as e:
-        await t.place_order(7, t.OrderIn(symbol="SOLUSDT", side="LONG", amount_usdt=100), db=AsyncMock(),
+        await t.place_order("bybit", 7, t.OrderIn(symbol="SOLUSDT", side="LONG", amount_usdt=100), db=AsyncMock(),
                             current_user=_user())
     assert e.value.status_code == 400 and "средств" in e.value.detail
 
@@ -78,7 +78,7 @@ async def test_exchange_error_is_400(monkeypatch, ex):
 async def test_stops_validated_against_mark(monkeypatch, ex):
     monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=None))
     with pytest.raises(HTTPException) as e:
-        await t.set_stops(7, t.StopsIn(symbol="SOLUSDT", side="LONG", stop_loss=101), db=AsyncMock(),
+        await t.set_stops("bybit", 7, t.StopsIn(symbol="SOLUSDT", side="LONG", stop_loss=101), db=AsyncMock(),
                           current_user=_user())
     assert e.value.status_code == 400
     ex.set_stops.assert_not_called()
@@ -91,7 +91,7 @@ async def test_bot_guard_active_bot():
     res = MagicMock()
     res.scalars.return_value.all.return_value = [bot]
     db.execute = AsyncMock(return_value=res)
-    assert await t.bot_guard(db, _user(), 7, "SOLUSDT", "LONG") is bot
+    assert await t.bot_guard(db, _user(), "bybit", 7, "SOLUSDT", "LONG") is bot
 
 
 @pytest.mark.asyncio
@@ -102,4 +102,11 @@ async def test_bot_guard_stopped_bot_without_position():
     bots.scalars.return_value.all.return_value = [bot]
     pos.scalars.return_value.first.return_value = None
     db.execute = AsyncMock(side_effect=[bots, pos])
-    assert await t.bot_guard(db, _user(), 7, "SOLUSDT", "LONG") is None
+    assert await t.bot_guard(db, _user(), "bybit", 7, "SOLUSDT", "LONG") is None
+
+
+@pytest.mark.asyncio
+async def test_unknown_exchange_is_404():
+    with pytest.raises(HTTPException) as e:
+        await t._account(AsyncMock(), _user(), "binance", 1)
+    assert e.value.status_code == 404

@@ -2,7 +2,17 @@ import { api } from './api';
 
 export type Side = 'LONG' | 'SHORT';
 
-export interface TerminalAccount { id: number; name: string; exchange: 'bybit'; testnet: boolean }
+export type Exchange = 'bybit' | 'cryptorg';
+
+export interface Capabilities { limit: boolean; cancel: boolean; amend: boolean; partial_close: boolean }
+
+export interface TerminalAccount {
+  id: number; name: string; exchange: Exchange; testnet: boolean; capabilities: Capabilities; warning: string | null;
+}
+
+/** Аккаунт в одной строке: у Bybit и Cryptorg свои id */
+export interface AccountRef { exchange: Exchange; id: number }
+export const accountKey = (a: AccountRef) => `${a.exchange}:${a.id}`;
 
 export interface TerminalPosition {
   symbol: string; side: Side; size: number; avg_price: number; mark_price: number; value_usdt: number;
@@ -19,7 +29,7 @@ export interface TerminalOrder {
 }
 
 export interface TerminalState {
-  account: { id: number; name: string; testnet: boolean };
+  account: { id: number; name: string; exchange: Exchange; testnet: boolean };
   balance: { equity: number | null; wallet: number | null; available: number | null;
     unrealized_pnl: number | null; margin: number | null } | null;
   balance_error: string | null;
@@ -43,21 +53,21 @@ export interface OrderPayload {
   price?: number; stop_loss?: number; take_profit?: number; client_id: string;
 }
 
+const base = (a: AccountRef) => `/api/terminal/${a.exchange}/${a.id}`;
+
 export const terminalApi = {
   accounts: () => api.get<TerminalAccount[]>('/api/terminal/accounts'),
-  state: (accountId: number) => api.get<TerminalState>(`/api/terminal/${accountId}/state`),
+  state: (a: AccountRef) => api.get<TerminalState>(`${base(a)}/state`),
   candles: (p: { symbol: string; timeframe: string; bars?: number; indicators?: string }) =>
     api.get<CandlesResponse>('/api/terminal/candles', { params: p }),
   indicators: () => api.get<Record<string, string>>('/api/terminal/indicators'),
-  place: (accountId: number, body: OrderPayload) => api.post(`/api/terminal/${accountId}/orders`, body),
-  cancel: (accountId: number, orderId: string, symbol: string) =>
-    api.post(`/api/terminal/${accountId}/orders/${orderId}/cancel`, { symbol }),
-  amend: (accountId: number, orderId: string, symbol: string, price: number) =>
-    api.post(`/api/terminal/${accountId}/orders/${orderId}/amend`, { symbol, price }),
-  stops: (accountId: number, body: { symbol: string; side: Side; stop_loss?: number | null; take_profit?: number | null }) =>
-    api.post(`/api/terminal/${accountId}/positions/stops`, body),
-  close: (accountId: number, body: { symbol: string; side: Side; fraction: number }) =>
-    api.post(`/api/terminal/${accountId}/positions/close`, body),
+  place: (a: AccountRef, body: OrderPayload) => api.post(`${base(a)}/orders`, body),
+  cancel: (a: AccountRef, orderId: string, symbol: string) => api.post(`${base(a)}/orders/${orderId}/cancel`, { symbol }),
+  amend: (a: AccountRef, orderId: string, symbol: string, price: number) =>
+    api.post(`${base(a)}/orders/${orderId}/amend`, { symbol, price }),
+  stops: (a: AccountRef, body: { symbol: string; side: Side; stop_loss?: number | null; take_profit?: number | null }) =>
+    api.post(`${base(a)}/positions/stops`, body),
+  close: (a: AccountRef, body: { symbol: string; side: Side; fraction: number }) => api.post(`${base(a)}/positions/close`, body),
 };
 
 /** Текст ошибки из ответа API */
