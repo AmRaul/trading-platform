@@ -52,10 +52,10 @@ export default function AdminPage() {
           <h1 className="text-3xl font-bold">Admin</h1>
           <div className="flex gap-3 text-sm">
             <Link href="/admin/users" className="px-3 py-1.5 rounded bg-gray-800 border border-gray-700 hover:bg-gray-700">
-              Пользователи
+              Users
             </Link>
             <Link href="/admin/bots" className="px-3 py-1.5 rounded bg-gray-800 border border-gray-700 hover:bg-gray-700">
-              Все боты
+              All Bots
             </Link>
             <Link href="/admin/health" className="px-3 py-1.5 rounded bg-gray-800 border border-gray-700 hover:bg-gray-700">
               Health

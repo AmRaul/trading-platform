@@ -65,7 +65,7 @@ export default function SettingsPage() {
     <div className="min-h-screen bg-gray-900 text-white">
       <Navbar />
       <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
-        <h1 className="text-3xl font-bold">Настройки</h1>
+        <h1 className="text-3xl font-bold">Settings</h1>
         {isLoading && <p className="text-gray-400">Загрузка…</p>}
         {error && <p className="text-red-400">{apiErrorText(error)}</p>}
 

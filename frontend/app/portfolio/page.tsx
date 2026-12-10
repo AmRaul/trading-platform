@@ -140,7 +140,7 @@ export default function PortfolioPage() {
     <div className="min-h-screen bg-gray-900 text-white">
       <Navbar />
       <div className="max-w-5xl mx-auto px-4 py-8">
-        <h1 className="text-3xl font-bold mb-6">Портфель</h1>
+        <h1 className="text-3xl font-bold mb-6">Portfolio</h1>
         <ExchangesSection />
 
         <div className="flex flex-wrap items-end justify-between gap-4 mb-2">
