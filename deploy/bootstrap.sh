@@ -10,8 +10,8 @@
 #   - creates a `deploy` user (docker group, key-only SSH) used by GitHub Actions
 #   - installs Docker + compose plugin, nginx, certbot, fail2ban
 #   - firewall: only 22/80/443 open (compose binds everything else to 127.0.0.1)
-#   - adds 2G swap (backtester + 3 Postgres can spike RAM)
-#   - renders nginx config for DOMAIN + signals./backtester./logs. subdomains
+#   - adds 2G swap (backtester + Postgres can spike RAM)
+#   - renders nginx config for DOMAIN + logs. subdomain
 #   - issues Let's Encrypt certs (DNS A-records must already point here)
 #
 # Safe to re-run.
@@ -102,7 +102,7 @@ systemctl reload nginx
 echo "==> TLS certificates"
 certbot --nginx --non-interactive --agree-tos --redirect \
   -m "$LETSENCRYPT_EMAIL" \
-  -d "$DOMAIN" -d "signals.$DOMAIN" -d "backtester.$DOMAIN" -d "logs.$DOMAIN"
+  -d "$DOMAIN" -d "logs.$DOMAIN"
 
 echo
 echo "Done. Next: add GitHub secrets (see deploy/README.md) and run the Deploy workflow."

@@ -5,12 +5,6 @@ services:
       context: ./backend
       dockerfile: Dockerfile
 
-  signals:
-    image: trading-platform-signals:local
-    build:
-      context: ./services/signals
-      dockerfile: Dockerfile
-
   price-tracker:
     image: trading-platform-price-tracker:local
     build:

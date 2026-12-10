@@ -1,27 +1,8 @@
+# Исследовательский движок: гипотезы (research_api.py, hypothesis_runner.py) и скрипты research/
 pandas>=1.5.0
 numpy>=1.21.0
-matplotlib>=3.5.0
-requests>=2.28.0
-ccxt>=4.0.0
-flask>=2.3.0
-flask-cors>=4.0.0
-gunicorn>=21.0.0
 ta>=0.10.2
-plotly>=5.14.0
-kaleido>=0.2.1
+requests>=2.28.0
+flask>=2.3.0
+gunicorn>=21.0.0
 pytest>=7.0.0
-pytest-cov>=4.0.0
-
-# PostgreSQL и ORM
-sqlalchemy>=2.0,<2.1  # 2.1 switched the default postgresql:// driver to psycopg3
-psycopg2-binary>=2.9.0
-alembic>=1.12.0
-
-# Async HTTP client
-aiohttp>=3.9.0
-
-# Redis client
-redis>=5.0.0
-
-# Optimization
-optuna>=3.5.0 

@@ -8,8 +8,6 @@
 # данные, результаты и логи — тома, не образ (данные ещё и 185+ МБ)
 services/backtester/data/
 services/backtester/results/
-services/backtester/reports/
-services/backtester/logs/
 services/backtester/backtests/
 **/__pycache__
 **/*.pyc

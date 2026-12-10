@@ -430,6 +430,19 @@ async def history(exchange: str, account_id: int, days: int = Query(7, ge=1, le=
             "wins": sum(1 for c in closed if c["pnl"] > 0), "count": len(closed)}
 
 
+# ---------- скринер ----------
+
+@router.get("/screener")
+async def screener(current_user: User = Depends(get_current_user)):
+    """Волатильные монеты из топ-50 USDT-перпов Bybit по обороту: размер минутной свечи, доля часа
+    в дневном обороте, место в дневном диапазоне, режим (PUMPING/DUMPING/TURNING/COOLING). Кэш 60 с."""
+    from app.application.screener import scan
+    try:
+        return await asyncio.wait_for(scan(), 60)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Bybit не ответил")
+
+
 # ---------- свечи и индикаторы ----------
 
 @router.get("/indicators")

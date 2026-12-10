@@ -7,7 +7,6 @@ import { Minus, MousePointer2, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
 import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
-import ConnectExchange from './ConnectExchange';
 import TerminalChart, { type ChartLine } from './TerminalChart';
 import OrderPanel from './OrderPanel';
 import AccountTabs from './AccountTabs';
@@ -16,6 +15,7 @@ import { useKline } from './useKline';
 import { useOrderbook, walls } from './useOrderbook';
 import type { MarketSource } from './marketFeeds';
 import OrderBook from './OrderBook';
+import ScreenerPanel from './ScreenerPanel';
 
 const TIMEFRAMES = [
   { v: '1', l: '1m' }, { v: '5', l: '5m' }, { v: '15', l: '15m' }, { v: '60', l: '1h' },
@@ -51,6 +51,7 @@ function Terminal() {
   const [view, setView] = useState<'kandle' | 'tv'>('kandle');
   const [accKey, setAccKey] = useState<string | null>(() => load('terminal-account-key', null));
   const [showWalls, setShowWalls] = useState<boolean>(() => load('terminal-walls', true));
+  const [showScreener, setShowScreener] = useState<boolean>(() => load('terminal-screener', true));
   const [tool, setTool] = useState<'none' | 'hline'>('none');
   const [drawings, setDrawings] = useState<number[]>([]);
   const [live, setLive] = useState<Candle | null>(null);
@@ -61,7 +62,6 @@ function Terminal() {
   const [closeLimit, setCloseLimit] = useState<CloseLimit | null>(null);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (text: string, ok: boolean) => {
@@ -89,6 +89,7 @@ function Terminal() {
   }, [accounts, accKey]);
   useEffect(() => { if (accKey !== null) save('terminal-account-key', accKey); }, [accKey]);
   useEffect(() => { save('terminal-walls', showWalls); }, [showWalls]);
+  useEffect(() => { save('terminal-screener', showScreener); }, [showScreener]);
   const account = accounts.find(a => accountKey(a) === accKey) ?? null;
   const ref: AccountRef | null = account ? { exchange: account.exchange, id: account.id } : null;
   const caps = account?.capabilities ?? { limit: true, cancel: true, amend: true, partial_close: true };
@@ -294,7 +295,9 @@ function Terminal() {
               className={`px-2 py-0.5 rounded text-xs ${tf === t.v ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>{t.l}</button>
           ))}
         </div>
-        <div className="flex gap-1 ml-auto">
+        <button onClick={() => setShowScreener(!showScreener)} title="волатильные монеты топ-50 Bybit"
+          className={`ml-auto px-2 py-0.5 rounded text-xs ${showScreener ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>Скринер</button>
+        <div className="flex gap-1">
           {(['kandle', 'tv'] as const).map(v => (
             <button key={v} onClick={() => setView(v)}
               className={`px-2 py-0.5 rounded text-xs ${view === v ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>
@@ -311,8 +314,6 @@ function Terminal() {
             </option>
           ))}
         </select>
-        <button onClick={() => setConnectOpen(true)} title="подключить счёт Bitget"
-          className="px-2 py-1 rounded text-xs border border-[#1d292f] text-gray-300 hover:text-white">+ Bitget</button>
       </div>
 
       {view === 'kandle' && (
@@ -334,6 +335,11 @@ function Terminal() {
       )}
 
       <div className="flex flex-col lg:flex-row">
+        {showScreener && (
+          <div className="lg:w-72 h-[40vh] lg:h-auto lg:max-h-[calc(62vh+260px)] border-r border-[#1d292f] bg-[#0b1013] shrink-0">
+            <ScreenerPanel symbol={symbol} onSelect={s => { setSymbol(s); setSymbolInput(s); }} />
+          </div>
+        )}
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="h-[62vh] min-h-[440px] bg-[#0b1013]">
             {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} source={source} /> : candlesQ.data ? (
@@ -373,7 +379,7 @@ function Terminal() {
           </div>
           {accounts.length === 0 ? (
             <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ биржи с правом торговли (без вывода) в Exchange Accounts
-              (Bybit, Bitget, Cryptorg) или подключите Bitget кнопкой «+ Bitget». Для пробы — ключ testnet Bybit.</div>
+              (Bybit, Bitget, Cryptorg). Для пробы — ключ testnet Bybit.</div>
           ) : (
             <>
               {account?.warning && <div className="text-xs text-amber-400">{account.warning}</div>}
@@ -392,13 +398,6 @@ function Terminal() {
           )}
         </aside>
       </div>
-
-      {connectOpen && (
-        <ConnectExchange accounts={accounts} onClose={() => setConnectOpen(false)} onChanged={key => {
-          qc.invalidateQueries({ queryKey: ['terminal-accounts'] });
-          if (key) setAccKey(key);
-        }} />
-      )}
 
       {confirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => { confirm.resolve(false); setConfirm(null); }}>

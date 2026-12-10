@@ -45,12 +45,10 @@ Live-цены в любом случае идут из публичных WebSoc
        │                     ├◀──── services/alerter (health → Telegram)
        │                     └◀──── services/mcp (kandle MCP для Claude)
        │
-       ├────────▶ services/signals (скринер, тренд-сигналы) — своя БД (signals_db)
-       │
-       └────────▶ services/backtester (бэктест стратегий) — своя БД (backtester)
+       └────────▶ services/backtester (движок гипотез, только для backend)
 ```
 
-Frontend обращается к трём backend-URL напрямую из браузера (`NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SIGNALS_URL`, `NEXT_PUBLIC_BACKTESTER_URL`). Сервисы друг про друга не знают, кроме backend ↔ price-tracker (Redis) и alerter/MCP → backend (HTTP API). `signals.` и `backtester.` закрыты nginx `auth_request` — нужен вход в kandle.
+Frontend обращается только к backend (`NEXT_PUBLIC_API_URL`). Сервисы друг про друга не знают, кроме backend ↔ price-tracker (Redis) и alerter/MCP → backend (HTTP API). Движок гипотез наружу не открыт — к нему ходит backend по docker-сети.
 
 ### backend/ — Execution Service
 
@@ -74,7 +72,7 @@ Frontend обращается к трём backend-URL напрямую из бр
 - **Health** — `GET /health` честный: БД, Redis, планировщик сигналов, поток цен; при сбое — 503. `GET /api/analytics/bots-health` — по каждому боту: идут ли тики, проверяется ли сигнал, проблемы исполнения
 - Слоистая архитектура: `api/routes` (HTTP) → `services/strategy.py` (оркестратор) → `application/trading/*` (use cases: open/close/add order) → `domain/trading/*` (чистая логика расчётов)
 
-Основные группы роутов (`backend/app/api/routes/`): `auth` (вход, заявка на регистрацию, refresh, смена пароля), `me` (профиль, личный Telegram, лимит ботов), `bots`, `trading` (вход/выход/лимитные ордера), `positions`, `trades`, `accounts` (Cryptorg-аккаунты, `POST /{id}/check` — проверка ключа Bybit, `GET /{id}/exchange` — счёт глазами биржи), `bybit-accounts` (Bybit-аккаунты), `analytics` (bots-health, контекст рынка, сделки, сверка с бэктестом, журнал разборов, `changes` — что изменилось с прошлой проверки, `forward-test` — комплекты форвард-теста, `position-levels/{bot_id}` — уровни позиции; API под kandle MCP), `admin` (статистика, пользователи — одобрить / заблокировать / сбросить пароль, все боты, health-check сервисов — доступ только для `ADMIN_USERNAME`), `ready-strategies` (каталог готовых стратегий из `domain/ready_strategies/catalog.py` с вариантами риска, результаты бэктеста — JSON, генерируемый `services/backtester/research/`; `POST /{slug}/launch` — запуск в один клик: бот из пресета варианта, первый ордер = депозит × % варианта, сразу в состоянии `SIGNAL`), `websocket` (`/api/ws` — live цены/PnL/SL). Файлы `profile.py`, `signals.py`, `trend_signals.py` — устаревшие и в `main.py` не подключены.
+Основные группы роутов (`backend/app/api/routes/`): `auth` (вход, заявка на регистрацию, refresh, смена пароля), `me` (профиль, личный Telegram, лимит ботов), `bots`, `trading` (вход/выход/лимитные ордера), `positions`, `trades`, `accounts` (Cryptorg-аккаунты, `POST /{id}/check` — проверка ключа Bybit, `GET /{id}/exchange` — счёт глазами биржи), `bybit-accounts` (Bybit-аккаунты), `analytics` (bots-health, контекст рынка, сделки, сверка с бэктестом, журнал разборов, `changes` — что изменилось с прошлой проверки, `forward-test` — комплекты форвард-теста, `position-levels/{bot_id}` — уровни позиции; API под kandle MCP), `admin` (статистика, пользователи — одобрить / заблокировать / сбросить пароль, все боты, health-check сервисов — доступ только для `ADMIN_USERNAME`), `ready-strategies` (каталог готовых стратегий из `domain/ready_strategies/catalog.py` с вариантами риска, результаты бэктеста — JSON, генерируемый `services/backtester/research/`; `POST /{slug}/launch` — запуск в один клик: бот из пресета варианта, первый ордер = депозит × % варианта, сразу в состоянии `SIGNAL`), `websocket` (`/api/ws` — live цены/PnL/SL). Файл `profile.py` — устаревший и в `main.py` не подключён.
 
 #### Cryptorg: webhook + проверка через Bybit
 
@@ -99,16 +97,9 @@ Frontend обращается к трём backend-URL напрямую из бр
 
 Отдельный лёгкий FastAPI-сервис: держит WebSocket-подключения к Bybit (`pybit`, публичные ticker-стримы) и публикует цены в Redis pub/sub. Backend подписывается на нужные символы через внутренний HTTP API (`POST/DELETE /subscribe`) при регистрации/снятии стратегии бота. Работает только внутри docker-сети, наружу порт не пробрасывается.
 
-### services/signals/
-
-Независимый сервис (своя БД `signals_db`), не связан с backend напрямую — фронтенд обращается к нему отдельно. Два фоновых сканера:
-- **Screener** — раз в 15 минут сканирует весь рынок, классифицирует по Vol 1h + Range% (PUMPING/DUMPING/COOLING)
-- **Trend** — отслеживает тренд (EMA21 4h/1h) по настраиваемому watch-list символов (по умолчанию альты с объёмом: SOL, AVAX, LINK, ETH, BNB, DOT, AAVE)
-- **Signal strategies** — настраиваемые правила детекции (встроенные: MOMENTUM, REVERSAL, BREAKOUT)
-
 ### services/backtester/
 
-Отдельное Flask-приложение с CLI и веб-UI для бэктестинга стратегий (Long/Short DCA + martingale, EMA/RSI/ADX-фильтры, MRC — Mean Reversion Channel) на исторической OHLCV-истории через CCXT. Своя БД (`backtester`), свои миграции. Встроен также как страница внутри основного Next.js-фронтенда (`frontend/app/backtester`). Подробнее — `services/backtester/README.md`. В compose ограничен (1 ядро, 1.5 ГБ, низкий приоритет CPU), чтобы тяжёлый бэктест не тормозил ботов. **Гипотезы** (`hypothesis_runner.py`, `/api/research/*`): вариации готовых стратегий (шорт альтов, MRC DCA) против базы на тех же данных — тот же исследовательский движок (`research/`, у шорта — `PositionCalculator` бота), меняются только параметры из белого списка, комиссия и funding всегда; нет истории на сервере — скачивается 15m с Bybit. Журнал и правила — в бэкенде (`api/routes/research.py`, таблица `hypotheses`): гипотеза и критерий до прогона, сначала только обучающий период (2021-01 → 2024-07), отложенный (2024-07 → 2026-10) — один раз после решения, счётчик попыток идеи, не больше 3 прогонов одновременно и 20 в сутки. Образ собирается из корня репозитория (`Dockerfile.web` + `Dockerfile.web.dockerignore`) — в нём `backend/app/domain/trading`. Бэктесты идут через очередь (`backtest_queue.py`): по одному за раз (`BACKTEST_MAX_PARALLEL`), скачивание данных — до двух (`DOWNLOAD_MAX_PARALLEL`), остальные ждут по порядку, место в очереди видно в статусе; оптимизации — своя очередь, по одной. Redis не нужен: бэктестер — один процесс.
+Исследовательский движок: HTTP API журнала гипотез (`research_api.py`) для backend (`/api/research/*` → kandle MCP), наружу не открыт, своей БД нет. **Гипотезы** (`hypothesis_runner.py`): вариации готовых стратегий (шорт альтов, MRC DCA, тренд-лонг) против базы на тех же данных — движки из `research/` (у шорта — `PositionCalculator` бота), меняются только параметры из белого списка, комиссия и funding всегда; нет истории на сервере — скачивается 15m с Bybit. Журнал и правила — в бэкенде (`api/routes/research.py`, таблица `hypotheses`): гипотеза и критерий до прогона, сначала только обучающий период (2021-01 → 2024-07), отложенный (2024-07 → 2026-10) — один раз после решения, счётчик попыток идеи, не больше 3 прогонов одновременно и 20 в сутки. Прогоны по очереди (`backtest_queue.py`). В compose ограничен (1 ядро, 1.5 ГБ, низкий приоритет CPU), чтобы не тормозить ботов. Образ собирается из корня репозитория (`Dockerfile.web` + `Dockerfile.web.dockerignore`). Подробнее — `services/backtester/README.md`.
 
 ### services/alerter/
 
@@ -116,7 +107,7 @@ Frontend обращается к трём backend-URL напрямую из бр
 
 ### services/backup/
 
-Ежедневно в 03:00 UTC: `pg_dump` баз `trading_db` и `signals_db` → шифрование AES-256 (`BACKUP_PASSPHRASE`) → проверка (расшифровка + чтение всего архива `pg_restore`) → отправка в приватный Telegram-канал (`TELEGRAM_BACKUP_CHAT_ID`), файлы больше 45 МБ — частями. 7 последних копий остаются на сервере. Неудача — сообщение в чат алертов. Ручной запуск: `docker exec trading_backup python backup.py now`. Восстановление — `services/backup/README.md`. **`BACKUP_PASSPHRASE` хранить и вне GitHub** — без неё бэкапы не расшифровать.
+Ежедневно в 03:00 UTC: `pg_dump` базы `trading_db` → шифрование AES-256 (`BACKUP_PASSPHRASE`) → проверка (расшифровка + чтение всего архива `pg_restore`) → отправка в приватный Telegram-канал (`TELEGRAM_BACKUP_CHAT_ID`), файлы больше 45 МБ — частями. 7 последних копий остаются на сервере. Неудача — сообщение в чат алертов. Ручной запуск: `docker exec trading_backup python backup.py now`. Восстановление — `services/backup/README.md`. **`BACKUP_PASSPHRASE` хранить и вне GitHub** — без неё бэкапы не расшифровать.
 
 ### services/mcp/
 
@@ -140,11 +131,8 @@ Next.js 14 (App Router) + TypeScript + Tailwind + TanStack Query.
 | `bybit-accounts` | CRUD Bybit-аккаунтов (API key/secret, testnet) |
 | `admin`, `admin/users`, `admin/bots`, `admin/health` | Админка: общая статистика, пользователи (заявки, блокировка, сброс пароля), все боты, состояние сервисов |
 | `settings` | Настройки: личный Telegram (подключить, что присылать), смена пароля, лимит ботов |
-| `screener` | Кандидаты со скринера (`services/signals`) |
-| `signals` / `trend-signals` | Залогированные сигналы скринера / тренд-детектора |
-| `signal-strategies` | CRUD правил детекции сигналов |
-| `trend-symbols` | Watch-list символов для тренд-сканера |
-| `backtester` | Запуск и мониторинг бэктестов |
+| `terminal` | Ручная торговля (Bybit, Bitget, Cryptorg): график с индикаторами, стакан, ордера, журнал; панель «Скринер» — волатильные монеты топ-50 Bybit (`GET /api/terminal/screener`) |
+| `exchanges` | Ключи бирж: вкладки Bybit, Bitget, Cryptorg (`/accounts`, `/bybit-accounts` перенаправляют сюда) |
 | `login` | Вход / заявка на регистрацию |
 
 ## Быстрый старт (docker compose)
@@ -165,7 +153,7 @@ docker compose up --build
 
 ## Деплой
 
-`.github/workflows/deploy.yml` на push в `main`: тесты (backend + интеграционный тест на Postgres, индикаторы backtester, signals, price-tracker, alerter, backup, MCP) → сборка образов в GHCR (включая фронтенд) → деплой на VPS по SSH, `.env` собирается из GitHub Secrets. Если упал хоть один тест — сборки и деплоя нет. Секреты и первичная настройка сервера — `deploy/README.md`.
+`.github/workflows/deploy.yml` на push в `main`: тесты (backend + интеграционный тест на Postgres, индикаторы backtester, price-tracker, alerter, backup, MCP) → сборка образов в GHCR (включая фронтенд) → деплой на VPS по SSH, `.env` собирается из GitHub Secrets. Если упал хоть один тест — сборки и деплоя нет. Секреты и первичная настройка сервера — `deploy/README.md`.
 
 ## Конфигурация стратегии
 
@@ -253,7 +241,7 @@ IDLE ──(лимит)──▶ WAITING ──┐
 ## Что система делает / не делает
 
 ✅ Риск-менеджмент через среднюю цену позиции, trend-pyramiding, DCA, straddle, стадийный SL (безубыток/от средней/trailing), TP, автовход по сигналу MRC/Supertrend, бумажный режим, подтверждение ордеров по бирже, сторож позиций без бота, алерты и бэкапы в Telegram, multi-account, Cryptorg и Bybit
-❌ Автотрейдинг по сигналам скринера (`services/signals` — информационные), усреднение убытка (мартингейл) в pyramiding-ботах, HFT/арбитраж. Пользователей может быть несколько: данные изолированы, регистрация по одобрению, у каждого свой Telegram и лимит ботов; бэкапы и MCP — у владельца (что осталось — `TODO/1`)
+❌ Автотрейдинг по сигналам скринера (скринер терминала — информационный), усреднение убытка (мартингейл) в pyramiding-ботах, HFT/арбитраж. Пользователей может быть несколько: данные изолированы, регистрация по одобрению, у каждого свой Telegram и лимит ботов; бэкапы и MCP — у владельца (что осталось — `TODO/1`)
 
 ## Troubleshooting
 
@@ -280,7 +268,7 @@ IDLE ──(лимит)──▶ WAITING ──┐
 
 **Backend:** FastAPI, SQLAlchemy 2.0 (async), PostgreSQL 16, Redis 7, pybit, aiohttp
 **Frontend:** Next.js 14, TypeScript, Tailwind CSS, TanStack Query, Zustand
-**Backtester:** Flask, CCXT, `ta` (индикаторы)
+**Движок гипотез:** Flask, pandas, `ta` (индикаторы)
 **Инфраструктура:** Docker Compose, nginx, Grafana + Loki + Promtail (логи), GitHub Actions (тесты → GHCR → деплой по SSH), Telegram (алерты, бэкапы)
 
 ## Документация по модулям
@@ -289,6 +277,4 @@ IDLE ──(лимит)──▶ WAITING ──┐
 - [`services/backup/README.md`](services/backup/README.md) — бэкапы: настройка и восстановление
 - [`services/mcp/README.md`](services/mcp/README.md) — kandle MCP: установка, удалённый режим
 - [`TODO/`](TODO/) — планы и исследования: форвард-тест (`7`), MCP (`8`), ревью архитектуры (`9`)
-- [`services/backtester/README.md`](services/backtester/README.md) — бэктестер: CLI, конфиги, стратегии
-- [`services/backtester/README_PINE_STRATEGY.md`](services/backtester/README_PINE_STRATEGY.md) — standalone TradingView Pine-стратегия
-- [`services/backtester/migrations/README.md`](services/backtester/migrations/README.md) — миграции БД бэктестера
+- [`services/backtester/README.md`](services/backtester/README.md) — движок гипотез и исследовательские скрипты

@@ -176,13 +176,13 @@ services:
       - backend
 
   backup:
-    # Ежедневный зашифрованный дамп trading_db и signals_db в Telegram-канал + 7 копий на сервере.
+    # Ежедневный зашифрованный дамп trading_db в Telegram-канал + 7 копий на сервере.
     # Ручной запуск: docker exec trading_backup python backup.py now. Восстановление: services/backup/README.md
     image: ${BACKUP_IMAGE:-ghcr.io/amraul/trading-platform-backup:latest}
     container_name: trading_backup
     restart: unless-stopped
     environment:
-      - BACKUP_TARGETS=trading=${DATABASE_URL:-};signals=postgresql://${SIGNALS_DB_USER:-signals}:${SIGNALS_DB_PASSWORD:-signals123}@signals-db:5432/signals_db
+      - BACKUP_TARGETS=trading=${DATABASE_URL:-}
       - BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE:-}
       - BACKUP_HOUR_UTC=3
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
@@ -198,45 +198,6 @@ services:
         tag: "trading_backup"
     depends_on:
       - postgres
-      - signals-db
-
-  signals-db:
-    image: postgres:16-alpine
-    container_name: trading_signals_db
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${SIGNALS_DB_USER:-signals}
-      POSTGRES_PASSWORD: ${SIGNALS_DB_PASSWORD:-signals123}
-      POSTGRES_DB: signals_db
-    volumes:
-      - signals_db_data:/var/lib/postgresql/data
-    networks:
-      - trading_network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U signals -d signals_db"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  signals:
-    image: ${SIGNALS_IMAGE:-ghcr.io/amraul/trading-platform-signals:latest}
-    container_name: trading_signals
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8020:8020"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://${SIGNALS_DB_USER:-signals}:${SIGNALS_DB_PASSWORD:-signals123}@signals-db:5432/signals_db
-      - BYBIT_TESTNET=${BYBIT_TESTNET:-false}
-      - CORS_ORIGINS=${SIGNALS_CORS_ORIGINS:-http://localhost:3000}
-    networks:
-      - trading_network
-    logging:
-      driver: json-file
-      options:
-        tag: "trading_signals"
-    depends_on:
-      signals-db:
-        condition: service_healthy
 
   price-tracker:
     image: ${PRICE_TRACKER_IMAGE:-ghcr.io/amraul/trading-platform-price-tracker:latest}
@@ -257,33 +218,6 @@ services:
       options:
         tag: "trading_price_tracker"
 
-  backtester-postgres:
-    image: postgres:15-alpine
-    container_name: backtester_postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: backtester
-      POSTGRES_USER: ${BACKTESTER_DB_USER:-backtester}
-      POSTGRES_PASSWORD: ${BACKTESTER_DB_PASSWORD:-changeme}
-      PGDATA: /var/lib/postgresql/data/pgdata
-    ports:
-      - "127.0.0.1:5433:5432"
-    volumes:
-      - backtester_postgres_data:/var/lib/postgresql/data
-      - ./services/backtester/init-db.sql:/docker-entrypoint-initdb.d/init.sql
-    networks:
-      - trading_network
-    healthcheck:
-      test:
-        - "CMD-SHELL"
-        - |
-          pg_isready -U ${BACKTESTER_DB_USER:-backtester} && \
-          psql -U ${BACKTESTER_DB_USER:-backtester} -d backtester -tAc "SELECT EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name = 'backtester');" | grep -q 't'
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-
   backtester-web:
     image: ${BACKTESTER_IMAGE:-ghcr.io/amraul/trading-platform-backtester-web:latest}
     build:
@@ -291,27 +225,18 @@ services:
       dockerfile: services/backtester/Dockerfile.web
     container_name: backtester_web
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8010:8000"
+    # наружу не открыт: к движку гипотез ходит только бэкенд по docker-сети (backtester-web:8000)
     volumes:
       - ./services/backtester/data:/app/data
-      - ./services/backtester/reports:/app/reports
-      - ./services/backtester/logs:/app/logs
       - ./services/backtester/results:/app/results
     environment:
       - PYTHONUNBUFFERED=1
-      - FLASK_ENV=production
-      - DATABASE_URL=postgresql+psycopg2://${BACKTESTER_DB_USER:-backtester}:${BACKTESTER_DB_PASSWORD:-changeme}@backtester-postgres:5432/backtester
-      - CORS_ALLOWED_ORIGINS=${BACKTESTER_CORS_ORIGINS:-http://localhost:3000}
     # Тяжёлый прогон/оптимизация не должны отнимать процессор и память у ботов (VPS 2 vCPU / 4 ГБ):
     # не больше одного ядра и 1.5 ГБ, а при конкуренции за CPU бэкенд в приоритете (cpu_shares).
     cpus: 1.0
     mem_limit: 1536m
     memswap_limit: 1536m
     cpu_shares: 256
-    depends_on:
-      backtester-postgres:
-        condition: service_healthy
     networks:
       - trading_network
     logging:
@@ -377,6 +302,4 @@ volumes:
   redis_data:
   loki_data:
   grafana_data:
-  signals_db_data:
-  backtester_postgres_data:
   backups_data:

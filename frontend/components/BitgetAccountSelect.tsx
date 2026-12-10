@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { terminalApi } from '@/lib/terminal';
 
-/** Выбор счёта Bitget для бота. Счета подключаются в терминале (кнопка «+ Bitget»). */
+/** Выбор счёта Bitget для бота. Счета подключаются в Exchange Accounts. */
 export default function BitgetAccountSelect({ value, onChange, className }: {
   value: number | null; onChange: (id: number | null) => void; className?: string;
 }) {
@@ -23,7 +23,7 @@ export default function BitgetAccountSelect({ value, onChange, className }: {
       </select>
       <p className="text-[11px] text-gray-500 mt-1">
         {bitget.length === 0 ? <>Нет счетов Bitget — <Link href="/exchanges?tab=bitget" className="underline">добавьте в Exchange Accounts</Link>. </> : null}
-        Бот работает в режиме хеджа (терминал включает его сам). Цены и сигналы — с Bybit, ордера — на Bitget.
+        Бот работает в режиме хеджа (включает его сам). Цены и сигналы — с Bybit, ордера — на Bitget.
       </p>
     </div>
   );

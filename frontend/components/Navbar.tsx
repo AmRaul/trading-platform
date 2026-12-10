@@ -21,20 +21,9 @@ const NAV_GROUPS = [
     ],
   },
   {
-    label: 'Market',
-    links: [
-      { href: '/screener', label: 'Screener' },
-      { href: '/signals', label: 'Signals' },
-      { href: '/signal-strategies', label: 'Strategies' },
-      { href: '/trend-signals', label: 'Trend' },
-      { href: '/trend-symbols', label: 'Symbols' },
-    ],
-  },
-  {
     label: 'Setup',
     links: [
       { href: '/exchanges', label: 'Exchange Accounts' },
-      { href: '/backtester', label: 'Backtester' },
       { href: '/settings', label: 'Settings' },
     ],
   },
