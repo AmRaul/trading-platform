@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import type { Book } from './useBybitOrderbook';
+import type { Book } from './useOrderbook';
 import { fmtPrice } from '@/lib/terminal';
 
 const ROWS = 14;

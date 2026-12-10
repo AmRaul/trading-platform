@@ -361,3 +361,51 @@ class BitgetTerminalAdapter:
     async def check_key(self) -> Dict:
         bal = await self.wallet_balance()
         return {"ok": bal["ok"], "error": bal.get("error"), "equity": bal.get("equity")}
+
+
+# ---------- публичные свечи (для графика терминала) ----------
+
+TF_CCXT = {"1": "1m", "3": "3m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "120": "2h", "240": "4h", "D": "1d"}
+_public: Optional["ccxt.bitget"] = None
+
+
+def _public_client():
+    global _public
+    if _public is None:
+        _public = ccxt.bitget({"enableRateLimit": True, "options": {"defaultType": "swap"}})
+    return _public
+
+
+async def bitget_klines(symbol: str, timeframe: str, start_ms: int, end_ms: int, client=None) -> List[Dict]:
+    """Свечи USDT-перпа Bitget [start, end] в формате BybitMarketDataAdapter.get_klines_range
+    (timestamp ms, open, high, low, close, volume), по возрастанию времени. Нет монеты — пустой список."""
+    ex = client or _public_client()
+    tf = TF_CCXT[timeframe]
+    await ex.load_markets()
+    market = next((m for m in ex.markets.values()
+                   if m.get("id") == symbol and m.get("swap") and m.get("linear") and m.get("settle") == COIN), None)
+    if not market:
+        return []
+    iv = ex.parse_timeframe(tf) * 1000
+    out: Dict[int, Dict] = {}
+    since = start_ms
+    for _ in range(60):  # запросы по 200 свечей: 3000 + прогрев 1000 и пустые окна до листинга
+        try:
+            rows = await ex.fetch_ohlcv(market["symbol"], tf, since, 200)
+        except Exception as e:
+            logger.warning("[Bitget] свечи %s %s: %s", symbol, tf, e)
+            break
+        rows = [r for r in rows if r[0] >= since and r[0] <= end_ms]
+        if not rows:
+            if out or since + 200 * iv > end_ms:
+                break
+            since += 199 * iv  # окно до листинга пустое — дальше, с перекрытием в свечу (граница не отдаётся)
+            continue
+        for t, o, h, lo, c, v in rows:
+            out[int(t)] = {"timestamp": int(t), "open": float(o), "high": float(h), "low": float(lo),
+                           "close": float(c), "volume": float(v or 0)}
+        last = rows[-1][0]
+        if last + iv > end_ms or last <= since:
+            break
+        since = last  # Bitget не отдаёт свечу ровно на startTime — начинаем с последней полученной (дубль схлопнется)
+    return [out[t] for t in sorted(out)]

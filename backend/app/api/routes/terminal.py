@@ -25,7 +25,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.bybit_market_data import BybitMarketDataAdapter
-from app.adapters.bitget_terminal import BitgetTerminalAdapter
+from app.adapters.bitget_terminal import BitgetTerminalAdapter, bitget_klines
 from app.adapters.bybit_terminal import BybitTerminalAdapter
 from app.adapters.cryptorg_executor import CryptorgExecutorAdapter
 from app.adapters.cryptorg_terminal import CAPABILITIES as CRYPTORG_CAPS, CryptorgTerminalAdapter
@@ -445,9 +445,10 @@ async def indicators_list(current_user: User = Depends(get_current_user)):
 @router.get("/candles")
 async def candles(symbol: str = Query(..., min_length=5, max_length=30), timeframe: str = Query("15"),
                   bars: int = Query(1000, ge=50, le=MAX_BARS), indicators: str = Query(""),
+                  source: str = Query("bybit", pattern="^(bybit|bitget)$"),
                   current_user: User = Depends(get_current_user)):
-    """Свечи Bybit (USDT-перп) + индикаторы по формулам TradingView. Индикаторы считаются с прогревом
-    WARMUP_BARS свечей до первой показанной — рекурсивные средние успевают сойтись."""
+    """Свечи USDT-перпа (source: bybit или bitget — биржа счёта) + индикаторы по формулам TradingView.
+    Индикаторы считаются с прогревом WARMUP_BARS свечей до первой показанной — средние успевают сойтись."""
     sym = _symbol(symbol)
     if timeframe not in TIMEFRAMES:
         raise HTTPException(status_code=400, detail=f"timeframe: один из {sorted(TIMEFRAMES)}")
@@ -455,9 +456,12 @@ async def candles(symbol: str = Query(..., min_length=5, max_length=30), timefra
     to_ms = int(time.time() * 1000)
     shown_from = to_ms - bars * iv
     start = shown_from - (WARMUP_BARS * iv if indicators.strip() else 0)
-    rows = await BybitMarketDataAdapter().get_klines_range(sym, timeframe, start, to_ms)
+    if source == "bitget":
+        rows = await bitget_klines(sym, timeframe, start, to_ms)
+    else:
+        rows = await BybitMarketDataAdapter().get_klines_range(sym, timeframe, start, to_ms)
     if not rows:
-        raise HTTPException(status_code=404, detail=f"Нет свечей Bybit для {sym}")
+        raise HTTPException(status_code=404, detail=f"Нет свечей {source.capitalize()} для {sym}")
     lines: List[dict] = []
     if indicators.strip():
         df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
@@ -467,7 +471,7 @@ async def candles(symbol: str = Query(..., min_length=5, max_length=30), timefra
             raise HTTPException(status_code=400, detail=str(e))
     sec = lambda ms: ms // 1000  # noqa: E731
     return {
-        "symbol": sym, "timeframe": timeframe,
+        "symbol": sym, "timeframe": timeframe, "source": source,
         "candles": [{"time": sec(c["timestamp"]), "open": c["open"], "high": c["high"], "low": c["low"],
                      "close": c["close"], "volume": c["volume"]} for c in rows if c["timestamp"] >= shown_from],
         "indicators": [dict(l, points=[{"time": sec(p["time"]), "value": p["value"]}

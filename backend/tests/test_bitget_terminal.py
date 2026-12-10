@@ -130,3 +130,23 @@ async def test_history_maps_closed_positions():
          "closeAvgPrice": "90", "netProfit": "29.5", "utime": "1700000000000"}], "endId": None}}))
     res = await BitgetTerminalAdapter("k", "s", "p", client=c).account_overview(days=7, now_ms=1700000500000)
     assert res["ok"] and res["closed"][0]["side"] == "SHORT" and res["closed"][0]["pnl"] == 29.5
+
+
+@pytest.mark.asyncio
+async def test_klines_overlap_pages_and_skip_prelisting():
+    from app.adapters.bitget_terminal import bitget_klines
+    iv = 60_000
+    listed = 10 * 200 * iv  # монета появилась на 2000-й минуте
+
+    async def fetch(sym, tf, since, limit):
+        # как Bitget: окно [since, since+limit*iv), свеча ровно на since не отдаётся
+        return [[t, 1, 2, 0.5, 1.5, 10] for t in range(since + iv, since + limit * iv, iv) if t >= listed]
+
+    c = _client(fetch_ohlcv=AsyncMock(side_effect=fetch))
+    c.parse_timeframe = MagicMock(return_value=60)
+    end = listed + 999 * iv
+    rows = await bitget_klines("SOLUSDT", "1", 0, end, client=c)
+    ts = [r["timestamp"] for r in rows]
+    assert ts[0] == listed and ts[-1] == end and len(ts) == 1000
+    assert all(b - a == iv for a, b in zip(ts, ts[1:]))
+    assert await bitget_klines("NOPEUSDT", "1", 0, end, client=c) == []

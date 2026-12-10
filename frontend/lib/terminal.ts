@@ -65,7 +65,7 @@ export const terminalApi = {
     api.post<{ id: number; name: string; exchange: Exchange; equity: number | null }>('/api/terminal/accounts', body),
   deleteAccount: (a: AccountRef) => api.delete(`/api/terminal/accounts/${a.exchange}/${a.id}`),
   state: (a: AccountRef) => api.get<TerminalState>(`${base(a)}/state`),
-  candles: (p: { symbol: string; timeframe: string; bars?: number; indicators?: string }) =>
+  candles: (p: { symbol: string; timeframe: string; bars?: number; indicators?: string; source?: 'bybit' | 'bitget' }) =>
     api.get<CandlesResponse>('/api/terminal/candles', { params: p }),
   indicators: () => api.get<Record<string, string>>('/api/terminal/indicators'),
   place: (a: AccountRef, body: OrderPayload) => api.post(`${base(a)}/orders`, body),
