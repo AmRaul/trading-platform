@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { terminalApi } from '@/lib/terminal';
 
-/** Выбор счёта Bitget для бота. Счета подключаются в терминале (кнопка «+ Bitget»). */
+/** Выбор счёта Bitget для бота. Счета подключаются в Exchange Accounts. */
 export default function BitgetAccountSelect({ value, onChange, className }: {
   value: number | null; onChange: (id: number | null) => void; className?: string;
 }) {

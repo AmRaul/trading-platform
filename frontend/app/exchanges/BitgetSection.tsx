@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Key, Plus } from 'lucide-react';
 import { apiError, terminalApi } from '@/lib/terminal';
-import ConnectExchange from '@/app/terminal/ConnectExchange';
+import ConnectExchange from './ConnectExchange';
 
 export default function BitgetSection() {
   const qc = useQueryClient();

@@ -7,7 +7,6 @@ import { Minus, MousePointer2, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
 import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
-import ConnectExchange from './ConnectExchange';
 import TerminalChart, { type ChartLine } from './TerminalChart';
 import OrderPanel from './OrderPanel';
 import AccountTabs from './AccountTabs';
@@ -61,7 +60,6 @@ function Terminal() {
   const [closeLimit, setCloseLimit] = useState<CloseLimit | null>(null);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [connectOpen, setConnectOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = (text: string, ok: boolean) => {
@@ -311,8 +309,6 @@ function Terminal() {
             </option>
           ))}
         </select>
-        <button onClick={() => setConnectOpen(true)} title="подключить счёт Bitget"
-          className="px-2 py-1 rounded text-xs border border-[#1d292f] text-gray-300 hover:text-white">+ Bitget</button>
       </div>
 
       {view === 'kandle' && (
@@ -373,7 +369,7 @@ function Terminal() {
           </div>
           {accounts.length === 0 ? (
             <div className="text-xs text-gray-400">Чтобы торговать, добавьте ключ биржи с правом торговли (без вывода) в Exchange Accounts
-              (Bybit, Bitget, Cryptorg) или подключите Bitget кнопкой «+ Bitget». Для пробы — ключ testnet Bybit.</div>
+              (Bybit, Bitget, Cryptorg). Для пробы — ключ testnet Bybit.</div>
           ) : (
             <>
               {account?.warning && <div className="text-xs text-amber-400">{account.warning}</div>}
@@ -392,13 +388,6 @@ function Terminal() {
           )}
         </aside>
       </div>
-
-      {connectOpen && (
-        <ConnectExchange accounts={accounts} onClose={() => setConnectOpen(false)} onChanged={key => {
-          qc.invalidateQueries({ queryKey: ['terminal-accounts'] });
-          if (key) setAccKey(key);
-        }} />
-      )}
 
       {confirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => { confirm.resolve(false); setConfirm(null); }}>
