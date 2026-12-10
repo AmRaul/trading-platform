@@ -63,6 +63,7 @@ function Terminal() {
 
   const notify = (text: string, ok: boolean) => {
     setToast({ text, ok });
+    qc.invalidateQueries({ queryKey: ['terminal-journal'] });  // отказы тоже попадают в журнал
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), ok ? 4000 : 9000);
   };
@@ -101,7 +102,10 @@ function Terminal() {
     enabled: ref !== null, refetchInterval: 5000, retry: 1,
   });
   const state = stateQ.data;
-  const refreshState = () => qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
+  const refreshState = () => {
+    qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
+    qc.invalidateQueries({ queryKey: ['terminal-journal', accKey] });
+  };
 
   const onBar = useCallback((c: Candle) => setLive(c), []);
   const wsStatus = useBybitKline(view === 'kandle' ? symbol : '', tf, onBar);
@@ -338,7 +342,7 @@ function Terminal() {
             )}
           </div>
           <div className="border-t border-[#1d292f] bg-[#0b1013]">
-            <AccountTabs state={state} caps={caps} onSelectSymbol={s => { setSymbol(s); setSymbolInput(s); }}
+            <AccountTabs state={state} account={ref} caps={caps} onSelectSymbol={s => { setSymbol(s); setSymbolInput(s); }}
               onClose={closePos} onEditStops={p => setStopsEdit({ p, sl: p.stop_loss ? String(p.stop_loss) : '', tp: p.take_profit ? String(p.take_profit) : '' })}
               onCloseLimit={p => setCloseLimit({ p, price: fmtPrice(picked && picked.n > Date.now() - 60_000 ? picked.price : p.mark_price), fraction: 1 })}
               onCancel={cancelOrder} />

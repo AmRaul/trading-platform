@@ -110,3 +110,58 @@ async def test_unknown_exchange_is_404():
     with pytest.raises(HTTPException) as e:
         await t._account(AsyncMock(), _user(), "binance", 1)
     assert e.value.status_code == 404
+
+
+def _db():
+    db = MagicMock()
+    db.commit = AsyncMock()
+    db.rollback = AsyncMock()
+    return db
+
+
+@pytest.mark.asyncio
+async def test_journal_records_success(monkeypatch, ex):
+    monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=None))
+    db = _db()
+    await t.place_order("bybit", 7, t.OrderIn(symbol="solusdt", side="long", amount_usdt=100, client_id="c1"),
+                        db=db, current_user=_user())
+    row = db.add.call_args.args[0]
+    assert isinstance(row, t.TerminalAction)
+    assert (row.action, row.symbol, row.side, row.success, row.order_id, row.client_id) == \
+        ("place", "SOLUSDT", "LONG", True, "o1", "c1")
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_journal_records_refusal(monkeypatch, ex):
+    monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=_bot()))
+    db = _db()
+    with pytest.raises(HTTPException):
+        await t.close_position("bybit", 7, t.CloseIn(symbol="SOLUSDT", side="SHORT", price=90), db=db,
+                               current_user=_user())
+    row = db.add.call_args.args[0]
+    assert row.action == "close" and row.success is False and "#27" in row.error
+    assert row.order_type == "limit" and row.price == 90
+
+
+@pytest.mark.asyncio
+async def test_journal_records_exchange_error(monkeypatch, ex):
+    monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=None))
+    ex.place.return_value = {"success": False, "error": "недостаточно средств"}
+    db = _db()
+    with pytest.raises(HTTPException):
+        await t.place_order("bybit", 7, t.OrderIn(symbol="SOLUSDT", side="LONG", amount_usdt=100), db=db,
+                            current_user=_user())
+    row = db.add.call_args.args[0]
+    assert row.success is False and row.error == "недостаточно средств"
+
+
+@pytest.mark.asyncio
+async def test_journal_failure_does_not_break_trading(monkeypatch, ex):
+    monkeypatch.setattr(t, "bot_guard", AsyncMock(return_value=None))
+    db = _db()
+    db.commit = AsyncMock(side_effect=Exception("db down"))
+    res = await t.place_order("bybit", 7, t.OrderIn(symbol="SOLUSDT", side="LONG", amount_usdt=100), db=db,
+                              current_user=_user())
+    assert res["order_id"] == "o1"
+    db.rollback.assert_awaited_once()
