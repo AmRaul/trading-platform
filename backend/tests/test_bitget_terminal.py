@@ -150,3 +150,17 @@ async def test_klines_overlap_pages_and_skip_prelisting():
     assert ts[0] == listed and ts[-1] == end and len(ts) == 1000
     assert all(b - a == iv for a, b in zip(ts, ts[1:]))
     assert await bitget_klines("NOPEUSDT", "1", 0, end, client=c) == []
+
+
+@pytest.mark.asyncio
+async def test_wallet_balance_zero_is_a_balance():
+    """Пустой фьючерсный счёт (деньги на споте) — баланс 0, а не «баланс не получен»."""
+    from types import SimpleNamespace
+    from app.adapters.bitget_terminal import BitgetTerminalAdapter
+
+    async def accounts(params):
+        return {"data": [{"marginCoin": "USDT", "accountEquity": "0", "usdtEquity": "0", "available": "0",
+                          "crossedMaxAvailable": "0", "unrealizedPL": "0", "locked": "0"}]}
+    ad = BitgetTerminalAdapter("k", "s", "p", client=SimpleNamespace(private_mix_get_v2_mix_account_accounts=accounts))
+    bal = await ad.wallet_balance()
+    assert bal["ok"] and bal["equity"] == 0.0 and bal["available"] == 0.0

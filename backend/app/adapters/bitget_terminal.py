@@ -38,6 +38,14 @@ def _f(v) -> Optional[float]:
     return x if x else None
 
 
+def _amount(v) -> Optional[float]:
+    """Сумма на счёте: 0 — это ноль, а не «нет данных» (в отличие от _f для цен и стопов)."""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 class BitgetTerminalAdapter:
     capabilities = {"limit": True, "cancel": True, "amend": True, "partial_close": True}
 
@@ -90,9 +98,11 @@ class BitgetTerminalAdapter:
         acc = next((a for a in resp.get("data") or [] if a.get("marginCoin") == COIN), None)
         if not acc:
             return {"ok": False, "error": "Bitget: нет USDT-счёта фьючерсов"}
-        return {"ok": True, "account_type": PRODUCT, "equity": _f(acc.get("accountEquity") or acc.get("usdtEquity")),
-                "wallet": _f(acc.get("available")), "available": _f(acc.get("crossedMaxAvailable") or acc.get("available")),
-                "unrealized_pnl": _f(acc.get("unrealizedPL")) or 0.0, "margin": _f(acc.get("locked"))}
+        return {"ok": True, "account_type": PRODUCT,
+                "equity": _amount(acc.get("accountEquity") or acc.get("usdtEquity")),
+                "wallet": _amount(acc.get("available")),
+                "available": _amount(acc.get("crossedMaxAvailable") or acc.get("available")),
+                "unrealized_pnl": _amount(acc.get("unrealizedPL")) or 0.0, "margin": _amount(acc.get("locked"))}
 
     async def _plan_tpsl(self) -> List[Dict]:
         """Активные SL/TP позиций и частичные TP/SL (план-ордера profit_loss)."""
