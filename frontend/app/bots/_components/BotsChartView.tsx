@@ -188,10 +188,22 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
             axisLabelVisible: true, title: `${botName(p.bot_id)} стоп`,
           }));
         }
+        if (p.take_profit) {
+          priceLines.push(candles.createPriceLine({
+            price: p.take_profit, color: '#22c55e', lineStyle: lc.LineStyle.Dashed, lineWidth: 1,
+            axisLabelVisible: true, title: `${botName(p.bot_id)} тейк`,
+          }));
+        }
+        if (p.trailing_from) {
+          priceLines.push(candles.createPriceLine({
+            price: p.trailing_from, color: '#f59e0b', lineStyle: lc.LineStyle.Dotted, lineWidth: 1,
+            axisLabelVisible: true, title: 'трейлинг отсюда',
+          }));
+        }
         for (const o of p.planned_orders ?? []) {
           priceLines.push(candles.createPriceLine({
             price: o.price, color: botColor(p.bot_id), lineStyle: lc.LineStyle.Dotted, lineWidth: 1,
-            axisLabelVisible: true, title: `#${o.number} $${o.size_usdt}`,
+            axisLabelVisible: true, title: `ордер #${o.number} $${o.size_usdt}`,
           }));
         }
       }

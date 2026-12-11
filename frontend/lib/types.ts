@@ -197,6 +197,10 @@ export interface ChartExit {
 export interface ChartOpenPosition {
   bot_id: number; position_id: number; average_price: number | null; current_sl: number | null;
   total_size: number | null; opened_at: number | null;
+  /** тейк позиции (null — тейка нет или появится позже) */
+  take_profit?: number | null;
+  /** с какой цены трейлинг начнёт двигать стоп (null — трейлинга нет или уже двигает) */
+  trailing_from?: number | null;
   /** где сработают оставшиеся ордера (добор пирамидинга / страховочный DCA) */
   planned_orders?: { number: number; price: number; size_usdt: number }[];
 }
