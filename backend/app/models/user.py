@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime
+from sqlalchemy import JSON, Column, Integer, String, Boolean, DateTime
 from sqlalchemy.sql import func
 from app.core.database import Base
 
@@ -19,5 +19,6 @@ class User(Base):
     telegram_link_code = Column(String, nullable=True, unique=True, index=True)
     telegram_link_expires = Column(DateTime(timezone=True), nullable=True)
     plan = Column(String, default="free")  # free / pro
+    terminal_favorites = Column(JSON, nullable=True)  # избранные монеты терминала по порядку: ["BTCUSDT", ...]
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

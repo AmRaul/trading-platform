@@ -16,11 +16,13 @@ import { useOrderbook, walls } from './useOrderbook';
 import type { MarketSource } from './marketFeeds';
 import OrderBook from './OrderBook';
 import ScreenerPanel from './ScreenerPanel';
+import SymbolPicker, { useExchangeSymbols, useFavorites } from './SymbolPicker';
 
 const TIMEFRAMES = [
   { v: '1', l: '1m' }, { v: '5', l: '5m' }, { v: '15', l: '15m' }, { v: '60', l: '1h' },
   { v: '240', l: '4h' }, { v: 'D', l: '1D' },
 ];
+// пока избранного нет — в шапке эти монеты
 const QUICK = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'LINKUSDT', 'AVAXUSDT', 'DOGEUSDT'];
 const IND_PRESETS = [
   { k: 'ema:20', l: 'EMA 20' }, { k: 'ema:50', l: 'EMA 50' }, { k: 'ema:200', l: 'EMA 200' },
@@ -45,7 +47,6 @@ function Terminal() {
   const qc = useQueryClient();
 
   const [symbol, setSymbol] = useState(params.get('symbol')?.toUpperCase() || 'BTCUSDT');
-  const [symbolInput, setSymbolInput] = useState(symbol);
   const [tf, setTf] = useState(() => load('terminal-tf', '15'));
   const [inds, setInds] = useState<string[]>(() => load('terminal-inds', ['ema:20', 'ema:200']));
   const [view, setView] = useState<'kandle' | 'tv'>('kandle');
@@ -99,6 +100,8 @@ function Terminal() {
   const indSpec = useMemo(() => IND_PRESETS.map(p => p.k).filter(k => inds.includes(k)).join(','), [inds]);
   // график и стакан — с биржи счёта: Bitget для Bitget, иначе Bybit (Cryptorg исполняет на Bybit)
   const source: MarketSource = account?.exchange === 'bitget' ? 'bitget' : 'bybit';
+  const { favorites } = useFavorites();
+  const symbolsQ = useExchangeSymbols(source, false);
   useEffect(() => { setLive(null); }, [source]);
   const candlesQ = useQuery({
     queryKey: ['terminal-candles', source, symbol, tf, indSpec],
@@ -277,17 +280,19 @@ function Terminal() {
     <div className="min-h-screen bg-[#05080a] text-gray-200">
       <Navbar />
       <div className="px-3 py-2 flex flex-wrap items-center gap-2 border-b border-[#1d292f] bg-[#0b1013] text-sm">
-        <form onSubmit={e => { e.preventDefault(); const s = symbolInput.trim().toUpperCase(); if (s) setSymbol(s.endsWith('USDT') ? s : `${s}USDT`); }}>
-          <input value={symbolInput} onChange={e => setSymbolInput(e.target.value)}
-            className="w-32 bg-[#10181c] border border-[#1d292f] rounded px-2 py-1 font-mono uppercase" />
-        </form>
-        <div className="flex gap-1">
-          {QUICK.map(s => (
-            <button key={s} onClick={() => { setSymbol(s); setSymbolInput(s); }}
-              className={`px-1.5 py-0.5 rounded text-xs ${s === symbol ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>
-              {s.replace('USDT', '')}
-            </button>
-          ))}
+        <SymbolPicker symbol={symbol} src={source} onSelect={setSymbol} />
+        <div className="flex gap-1 overflow-x-auto max-w-[45vw]">
+          {(favorites.length ? favorites : QUICK).map(s => {
+            const missing = !!symbolsQ.data && !symbolsQ.data.symbols.some(r => r.symbol === s);
+            return (
+              <button key={s} disabled={missing} onClick={() => setSymbol(s)}
+                title={missing ? `${s} нет на ${source === 'bitget' ? 'Bitget' : 'Bybit'}` : !favorites.length ? 'добавь ★ в списке монет — здесь будет твоё избранное' : undefined}
+                className={`px-1.5 py-0.5 rounded text-xs whitespace-nowrap ${missing ? 'text-gray-700 cursor-not-allowed'
+                  : s === symbol ? 'bg-[#1c2a30] text-white' : 'text-gray-400 hover:text-white'}`}>
+                {s.replace('USDT', '')}
+              </button>
+            );
+          })}
         </div>
         <span className="font-mono text-lg text-white ml-2">{fmtPrice(lastPrice)}</span>
         <span title={`поток цен ${source === 'bitget' ? 'Bitget' : 'Bybit'}`} className={`w-2 h-2 rounded-full ${wsStatus === 'live' ? 'bg-[#27ab9c]' : wsStatus === 'connecting' ? 'bg-amber-400' : 'bg-red-500'}`} />
@@ -339,7 +344,7 @@ function Terminal() {
       <div className="flex flex-col lg:flex-row">
         {showScreener && (
           <div className={`${screenerCompact ? 'lg:w-44' : 'lg:w-72'} h-[40vh] lg:h-auto lg:max-h-[calc(62vh+260px)] border-r border-[#1d292f] bg-[#0b1013] shrink-0`}>
-            <ScreenerPanel symbol={symbol} onSelect={s => { setSymbol(s); setSymbolInput(s); }}
+            <ScreenerPanel symbol={symbol} onSelect={s => setSymbol(s)}
               compact={screenerCompact} onToggleCompact={() => setScreenerCompact(!screenerCompact)} />
           </div>
         )}
@@ -360,7 +365,7 @@ function Terminal() {
             )}
           </div>
           <div className="border-t border-[#1d292f] bg-[#0b1013]">
-            <AccountTabs state={state} account={ref} caps={caps} onSelectSymbol={s => { setSymbol(s); setSymbolInput(s); }}
+            <AccountTabs state={state} account={ref} caps={caps} onSelectSymbol={s => setSymbol(s)}
               onClose={closePos} onEditStops={p => setStopsEdit({ p, sl: p.stop_loss ? String(p.stop_loss) : '', tp: p.take_profit ? String(p.take_profit) : '' })}
               onCloseLimit={p => setCloseLimit({ p, price: fmtPrice(picked && picked.n > Date.now() - 60_000 ? picked.price : p.mark_price), fraction: 1 })}
               onCancel={cancelOrder} />
