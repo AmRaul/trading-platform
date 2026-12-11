@@ -45,9 +45,11 @@ async def _exchange_account(kind: str, account, reader, bots: Dict) -> Dict:
     head = {"kind": kind, "id": account.id, "name": account.name}
     if reader is None:
         return {**head, "ok": False, "error": "нет ключа Bybit «только чтение» — счёт не виден", "positions": []}
+    other = getattr(reader, "other_wallets", None)  # Bybit: финансирование и Earn
     try:
-        bal, pos = await asyncio.wait_for(
-            asyncio.gather(reader.wallet_balance(), reader.open_positions()), ACCOUNT_TIMEOUT_SEC)
+        bal, pos, *rest = await asyncio.wait_for(
+            asyncio.gather(reader.wallet_balance(), reader.open_positions(), *([other()] if other else [])),
+            ACCOUNT_TIMEOUT_SEC)
     except asyncio.TimeoutError:
         return {**head, "ok": False, "error": "биржа не ответила", "positions": []}
     if not pos.get("ok"):
@@ -58,7 +60,43 @@ async def _exchange_account(kind: str, account, reader, bots: Dict) -> Dict:
     return {**head, "ok": True, "error": None,
             "balance": bal if bal.get("ok") else None,
             "balance_error": None if bal.get("ok") else bal.get("error"),
-            "positions": pos["positions"]}
+            "positions": pos["positions"],
+            **({"other_wallets": rest[0]} if rest else {})}
+
+
+STABLES = {"USDT", "USDC", "USDE", "DAI", "FDUSD", "USD1", "PYUSD"}
+WALLET_TITLE = {"funding": "Финансирование", "earn": "Earn"}
+
+
+async def _spot_prices() -> Dict[str, float]:
+    """Цены спота Bybit в USDT — оценить монеты финансирования и Earn. Один публичный запрос."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get("https://api.bybit.com/v5/market/tickers", params={"category": "spot"})
+            r.raise_for_status()
+            return {t["symbol"]: float(t["lastPrice"]) for t in r.json()["result"]["list"] if t.get("lastPrice")}
+    except Exception as e:
+        logger.warning("portfolio: цены спота Bybit недоступны: %s", e)
+        return {}
+
+
+def coin_usd(coin: str, amount: float, prices: Dict[str, float]) -> Optional[float]:
+    if coin in STABLES:
+        return amount
+    p = prices.get(f"{coin}USDT") or prices.get(f"{coin}USDC")
+    return amount * p if p else None
+
+
+def value_wallets(other: Dict, prices: Dict[str, float]) -> Dict:
+    """Монеты финансирования и Earn → $; монета без цены в сумму не входит (помечена usd=None)."""
+    out = {}
+    for key, w in other.items():
+        coins = [{**c, "usd": None if (u := coin_usd(c["coin"], c["amount"], prices)) is None else round(u, 2)}
+                 for c in w.get("coins", [])]
+        coins.sort(key=lambda c: c["usd"] or 0, reverse=True)
+        out[key] = {"title": WALLET_TITLE.get(key, key), "ok": w.get("ok", False), "error": w.get("error"),
+                    "coins": coins, "usd_total": round(sum(c["usd"] or 0 for c in coins), 2)}
+    return out
 
 
 async def _mark_prices(symbols: List[str]) -> Dict[str, float]:
@@ -118,9 +156,13 @@ async def exchanges(db: AsyncSession = Depends(get_db), current_user: User = Dep
         .order_by(ExchangeAccount.id))).scalars().all()
     bitget_bots = await _bot_positions(db, current_user, "bitget") if bitget_accs else {}
     jobs += [_exchange_account("bitget", a, bitget_adapter(a), bitget_bots) for a in bitget_accs]
-    accounts, marks = await asyncio.gather(
+    accounts, marks, spot = await asyncio.gather(
         asyncio.gather(*jobs),
-        _mark_prices(sorted({s for (_, s, _) in paper_bots})))
+        _mark_prices(sorted({s for (_, s, _) in paper_bots})),
+        _spot_prices() if bybit_accs else asyncio.sleep(0, result={}))
+    for a in accounts:
+        if a.get("other_wallets"):
+            a["other_wallets"] = value_wallets(a["other_wallets"], spot)
     paper = paper_rows(paper_bots, marks)
 
     return summarize(list(accounts), paper)
@@ -130,13 +172,16 @@ def summarize(accounts: List[Dict], paper: List[Dict]) -> Dict:
     """Итоги по биржам (бумага в капитал не входит) и по бумажным позициям."""
     real = [a for a in accounts if a["ok"]]
     equity = [a["balance"]["equity"] for a in real if a.get("balance") and a["balance"].get("equity") is not None]
+    other = sum(w["usd_total"] for a in real for w in (a.get("other_wallets") or {}).values())
     return {
         "accounts": accounts,
         "paper": {"positions": paper,
                   "unrealized_pnl": round(sum(p["unrealized_pnl"] or 0 for p in paper), 2),
                   "value_usdt": round(sum(p["value_usdt"] for p in paper), 2)},
         "summary": {
-            "equity_usdt": round(sum(equity), 2),
+            "equity_usdt": round(sum(equity), 2),               # торговые счета
+            "other_usdt": round(other, 2),                      # финансирование и Earn
+            "total_usdt": round(sum(equity) + other, 2),
             "accounts_without_balance": [a["name"] for a in accounts
                                          if not (a["ok"] and a.get("balance") and a["balance"].get("equity") is not None)],
             "open_positions": sum(len(a["positions"]) for a in real),

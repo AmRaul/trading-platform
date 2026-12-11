@@ -10,14 +10,20 @@ interface Pos {
   forward_test?: string | null; bot: { bot_id: number; name: string } | null;
 }
 interface Balance { equity: number | null; wallet: number | null; available: number | null; unrealized_pnl: number | null; margin: number | null; account_type: string }
+interface Wallet {
+  title: string; ok: boolean; error: string | null; usd_total: number;
+  coins: { coin: string; amount: number; usd: number | null }[];
+}
 interface Account {
-  kind: 'bybit' | 'cryptorg'; id: number; name: string; ok: boolean; error: string | null;
+  kind: 'bybit' | 'bitget' | 'cryptorg'; id: number; name: string; ok: boolean; error: string | null;
   balance?: Balance | null; balance_error?: string | null; positions: Pos[];
+  /** Bybit: счёт финансирования и Earn — вне торгового капитала */
+  other_wallets?: Record<string, Wallet>;
 }
 interface Data {
   accounts: Account[];
   paper: { positions: Pos[]; unrealized_pnl: number; value_usdt: number };
-  summary: { equity_usdt: number; accounts_without_balance: string[]; open_positions: number; unrealized_pnl: number };
+  summary: { equity_usdt: number; other_usdt: number; total_usdt: number; accounts_without_balance: string[]; open_positions: number; unrealized_pnl: number };
 }
 
 const money = (v: number | null | undefined) =>
@@ -84,6 +90,43 @@ function PositionsTable({ rows, paper = false }: { rows: Pos[]; paper?: boolean 
   );
 }
 
+const amount = (v: number) => v.toLocaleString('ru-RU', { maximumFractionDigits: v >= 1 ? 4 : 8 });
+
+/** Финансирование и Earn: сумма в $ и монеты; без права ключа — подсказка, что включить */
+function OtherWallets({ wallets }: { wallets: Record<string, Wallet> }) {
+  return (
+    <div className="grid sm:grid-cols-2 gap-3 mb-4">
+      {Object.entries(wallets).map(([key, w]) => (
+        <div key={key} className="bg-gray-900/60 rounded p-3">
+          <div className="flex items-baseline justify-between mb-1">
+            <span className="text-gray-400 text-sm">{w.title}</span>
+            {w.ok && <span className="font-semibold">{money(w.usd_total)} $</span>}
+          </div>
+          {!w.ok ? (
+            <p className="text-yellow-400 text-xs">
+              {w.error} — в настройках API-ключа Bybit включите чтение {key === 'earn' ? '«Earn»' : '«Wallet» (кошелёк)'}
+            </p>
+          ) : w.coins.length === 0 ? (
+            <p className="text-gray-500 text-xs">пусто</p>
+          ) : (
+            <table className="w-full text-xs font-mono">
+              <tbody>
+                {w.coins.map(c => (
+                  <tr key={c.coin}>
+                    <td className="text-gray-300 py-0.5">{c.coin}</td>
+                    <td className="text-right">{amount(c.amount)}</td>
+                    <td className="text-right text-gray-400 w-28">{c.usd === null ? 'нет цены' : `${money(c.usd)} $`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function AccountCard({ a }: { a: Account }) {
   const b = a.balance;
   return (
@@ -106,6 +149,7 @@ function AccountCard({ a }: { a: Account }) {
           ) : (
             <p className="text-yellow-400 text-sm mb-3">Баланс не получен: {a.balance_error}</p>
           )}
+          {a.other_wallets && <OtherWallets wallets={a.other_wallets} />}
           <PositionsTable rows={a.positions} />
         </>
       )}
@@ -134,8 +178,10 @@ export default function ExchangesSection() {
 
       {data && (
         <>
-          <div className="bg-gray-800 rounded-lg p-5 mb-4 grid grid-cols-2 sm:grid-cols-3 gap-4">
-            <Stat label="Капитал на биржах, USDT" value={money(data.summary.equity_usdt)} />
+          <div className="bg-gray-800 rounded-lg p-5 mb-4 grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <Stat label="Всего на биржах, USDT" value={money(data.summary.total_usdt ?? data.summary.equity_usdt)} />
+            <Stat label="На торговых счетах" value={money(data.summary.equity_usdt)} />
+            {(data.summary.other_usdt ?? 0) > 0 && <Stat label="Финансирование и Earn" value={money(data.summary.other_usdt)} />}
             <Stat label="Открытых позиций" value={String(data.summary.open_positions)} />
             <Stat label="Нереализованный PnL" value={money(data.summary.unrealized_pnl)} cls={pnlClass(data.summary.unrealized_pnl)} />
             {data.summary.accounts_without_balance.length > 0 && (
