@@ -356,6 +356,8 @@ async def bots_chart(
                           "opened_at": int(t.opened_at.timestamp()) if t.opened_at else None})
         from app.domain.trading.entities import OrderInfo
         from app.domain.trading.planned_orders import planned_orders
+        from app.application.monitoring.position_levels import position_levels as levels
+        last_price = float(chart["candles"][-1]["close"]) if chart["candles"] else None
         by_id = {b.id: b for b in bots}
         pq = select(Position).where(Position.bot_id.in_(ids), Position.is_open == True)  # noqa: E712
         for p in (await db.execute(pq)).scalars():
@@ -363,14 +365,24 @@ async def bots_chart(
             filled = (await db.execute(select(Order).where(
                 Order.position_id == p.id, Order.status == "FILLED").order_by(Order.order_number))).scalars().all()
             bot = by_id.get(p.bot_id)
-            plan = []
-            if bot and (bot.config or {}).get("bot_type") != "straddle":
-                plan = planned_orders(bot.config or {}, bot.side,
-                                      [OrderInfo(o.order_number, o.price, o.size) for o in filled])
+            plan, tp, trail_from = [], None, None
+            current_sl = live.get("current_sl", p.current_sl)
+            total_size = live.get("total_size", p.total_size)
+            if bot and (bot.config or {}).get("bot_type") != "straddle" and filled:
+                infos = [OrderInfo(o.order_number, o.price, o.size) for o in filled]
+                plan = planned_orders(bot.config or {}, bot.side, infos)
+                # тейк и цена, с которой трейлинг двинет стоп, — той же логикой, что у бота
+                lv = levels(bot.config or {}, bot.side, infos, current_sl, last_price or infos[-1].price,
+                            total_size or 0, trailing_enabled=p.trailing_enabled)
+                tp = lv["take_profit"].get("price")
+                trail = lv["trailing"]
+                trail_from = trail.get("moves_stop_from_price") if trail.get("active") and not trail.get("moving_now") else None
             open_positions.append({"bot_id": p.bot_id, "position_id": p.id,
                                    "average_price": live.get("average_price", p.average_price),
-                                   "current_sl": live.get("current_sl", p.current_sl),
-                                   "total_size": live.get("total_size", p.total_size),
+                                   "current_sl": current_sl,
+                                   "total_size": total_size,
+                                   "take_profit": tp,
+                                   "trailing_from": trail_from,
                                    "planned_orders": plan,
                                    "opened_at": int(p.opened_at.timestamp()) if p.opened_at else None})
     chart.update(orders=orders, exits=exits, open_positions=open_positions)
