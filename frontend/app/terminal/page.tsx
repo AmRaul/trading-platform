@@ -344,6 +344,7 @@ function Terminal() {
           <div className="h-[62vh] min-h-[440px] bg-[#0b1013]">
             {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} source={source} /> : candlesQ.data ? (
               <TerminalChart data={candlesQ.data} live={live} lines={lines} drawings={drawings} tool={tool}
+                onDrawingTool={() => setTool('none')}
                 onAddDrawing={p => setDraw([...drawings, p])}
                 onRemoveDrawing={i => setDraw(drawings.filter((_, j) => j !== i))}
                 onMoveDrawing={(i, p) => setDraw(drawings.map((x, j) => (j === i ? p : x)))}

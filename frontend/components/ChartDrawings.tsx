@@ -24,6 +24,10 @@ interface Props {
   times: number[];
   tfSec: number;
   storageKey: string;
+  /** Shift+клик начинает линейку (в терминале Shift+клик занят — цена в панель ордера) */
+  shiftRuler?: boolean;
+  /** Выбран инструмент линейки или Фибоначчи — свой инструмент графика стоит выключить */
+  onActivate?: () => void;
 }
 
 /** Индекс бара по времени; за пределами данных — продолжаем шагом таймфрейма */
@@ -58,7 +62,7 @@ function duration(sec: number) {
   return `${+(h / 24).toFixed(1)} д`;
 }
 
-export default function ChartDrawings({ chart, series, times, tfSec, storageKey }: Props) {
+export default function ChartDrawings({ chart, series, times, tfSec, storageKey, shiftRuler = true, onActivate }: Props) {
   const [tool, setTool] = useState<Tool>('none');
   const [start, setStart] = useState<Pt | null>(null);   // первая точка рисуемой фигуры
   const [hover, setHover] = useState<Pt | null>(null);   // курсор, пока фигура не закончена
@@ -112,7 +116,7 @@ export default function ChartDrawings({ chart, series, times, tfSec, storageKey 
       const pt = toPt(u.x, u.y);
       if (!pt) return;
       const { tool: t, start: s, ruler: r, fibs: f } = state.current;
-      const active: Tool = t === 'none' && e.shiftKey ? 'ruler' : t;
+      const active: Tool = t === 'none' && e.shiftKey && shiftRuler ? 'ruler' : t;
       if (active === 'none') {
         if (r) setRuler(null);   // простой клик по графику убирает линейку
         return;
@@ -141,7 +145,7 @@ export default function ChartDrawings({ chart, series, times, tfSec, storageKey 
       host.removeEventListener('pointerup', onUp, true);
       host.removeEventListener('pointermove', onMove, true);
     };
-  }, [chart, toPt, saveFibs]);
+  }, [chart, toPt, saveFibs, shiftRuler]);
 
   // перерисовка при прокрутке, масштабе по цене и размере: следим за координатами раз в кадр
   useEffect(() => {
@@ -232,12 +236,12 @@ export default function ChartDrawings({ chart, series, times, tfSec, storageKey 
         {start && hover && (tool === 'ruler' ? rulerShape(start, hover, true) : fibShape({ a: start, b: hover }, null))}
       </svg>
       <div className="pointer-events-auto absolute left-2 top-2 flex gap-1">
-        <button className={btn(tool === 'ruler')} title="Линейка: два клика по графику (или Shift+клик)"
-          onClick={() => { setTool(tool === 'ruler' ? 'none' : 'ruler'); setStart(null); setHover(null); }}>
+        <button className={btn(tool === 'ruler')} title={shiftRuler ? 'Линейка: два клика по графику (или Shift+клик)' : 'Линейка: два клика по графику'}
+          onClick={() => { setTool(tool === 'ruler' ? 'none' : 'ruler'); setStart(null); setHover(null); if (tool !== 'ruler') onActivate?.(); }}>
           <Ruler size={13} /> Линейка
         </button>
         <button className={btn(tool === 'fib')} title="Фибоначчи: клик в начале движения, клик в конце"
-          onClick={() => { setTool(tool === 'fib' ? 'none' : 'fib'); setStart(null); setHover(null); }}>
+          onClick={() => { setTool(tool === 'fib' ? 'none' : 'fib'); setStart(null); setHover(null); if (tool !== 'fib') onActivate?.(); }}>
           Fib
         </button>
         {(fibs.length > 0 || ruler) && (
