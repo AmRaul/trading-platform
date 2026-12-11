@@ -27,7 +27,8 @@ export default function ScreenerPanel({ symbol, onSelect }: { symbol: string; on
   const q = useQuery({
     queryKey: ['terminal-screener'],
     queryFn: async () => (await terminalApi.screener()).data,
-    refetchInterval: 60_000, refetchOnWindowFocus: false, retry: 1,
+    // сервер отдаёт прошлый скан сразу и считает свежий в фоне — тогда заглянуть снова через 10 с
+    refetchInterval: query => (query.state.data?.refreshing ? 10_000 : 60_000), refetchOnWindowFocus: false, retry: 1,
   });
   const rows = useMemo(() => {
     const list = (q.data?.rows ?? []).filter(r => !onlyVolatile || r.volatile);

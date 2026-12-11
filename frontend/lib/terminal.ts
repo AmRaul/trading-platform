@@ -105,7 +105,7 @@ export interface ScreenerRow {
   vol_1h_pct: number | null; open_interest: number; funding_rate: number;
   regime: 'PUMPING' | 'DUMPING' | 'TURNING' | 'COOLING' | null; volatile: boolean;
 }
-export interface ScreenerResponse { scanned_at_ms: number | null; rows: ScreenerRow[]; universe?: number; error?: string; stale?: boolean }
+export interface ScreenerResponse { scanned_at_ms: number | null; rows: ScreenerRow[]; universe?: number; error?: string; stale?: boolean; refreshing?: boolean }
 
 /** Текст ошибки из ответа API */
 export function apiError(e: unknown): string {
