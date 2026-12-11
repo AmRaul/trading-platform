@@ -145,6 +145,51 @@ def test_summary_counts_only_reachable_accounts_and_skips_paper_in_equity():
     down = {"name": "Cryptorg", "ok": False, "balance": None, "positions": []}
     paper = [{"unrealized_pnl": 7.0, "value_usdt": 100.0}, {"unrealized_pnl": None, "value_usdt": 50.0}]
     s = pf.summarize([ok, no_bal, down], paper)
-    assert s["summary"] == {"equity_usdt": 1000.0, "accounts_without_balance": ["Second", "Cryptorg"],
+    assert s["summary"] == {"equity_usdt": 1000.0, "other_usdt": 0, "total_usdt": 1000.0,
+                            "accounts_without_balance": ["Second", "Cryptorg"],
                             "open_positions": 3, "unrealized_pnl": 16.0}
     assert s["paper"]["unrealized_pnl"] == 7.0 and s["paper"]["value_usdt"] == 150.0
+
+
+# ---------- финансирование и Earn Bybit ----------
+
+@pytest.mark.asyncio
+async def test_other_wallets_funding_and_earn():
+    c = MagicMock()
+    c.endpoint = "https://api.bybit.com"
+    c.get_coins_balance.return_value = {"retCode": 0, "result": {"balance": [
+        {"coin": "USDT", "walletBalance": "120.5"}, {"coin": "BTC", "walletBalance": "0"}]}}
+
+    def earn(method, path, query, auth):
+        if query["category"] == "FlexibleSaving":
+            return {"retCode": 0, "result": {"list": [{"coin": "USDT", "amount": "1000", "claimableYield": "1.5"},
+                                                      {"coin": "ETH", "amount": "0.5", "claimableYield": "0"}]}}
+        raise Exception("Permission denied (ErrCode: 10005)")
+    c._submit_request.side_effect = earn
+    w = await _ex(c).other_wallets()
+    assert w["funding"] == {"ok": True, "coins": [{"coin": "USDT", "amount": 120.5}]}   # нули не показываем
+    assert w["earn"]["ok"] and {x["coin"]: x["amount"] for x in w["earn"]["coins"]} == {"USDT": 1001.5, "ETH": 0.5}
+
+
+@pytest.mark.asyncio
+async def test_other_wallets_without_permissions():
+    c = MagicMock()
+    c.endpoint = "https://api.bybit.com"
+    c.get_coins_balance.side_effect = Exception("Permission denied (ErrCode: 10005)")
+    c._submit_request.side_effect = Exception("Permission denied (ErrCode: 10005)")
+    w = await _ex(c).other_wallets()
+    assert not w["funding"]["ok"] and "права" in w["funding"]["error"]
+    assert not w["earn"]["ok"] and "права" in w["earn"]["error"]
+
+
+def test_value_wallets_and_total():
+    from app.api.routes import portfolio as pf
+    prices = {"ETHUSDT": 2000.0}
+    v = pf.value_wallets({"funding": {"ok": True, "coins": [{"coin": "USDT", "amount": 100.0}, {"coin": "XYZ", "amount": 5.0}]},
+                          "earn": {"ok": True, "coins": [{"coin": "ETH", "amount": 0.5}]}}, prices)
+    assert v["funding"]["usd_total"] == 100.0 and v["funding"]["coins"][1]["usd"] is None   # без цены — не в сумме
+    assert v["earn"]["usd_total"] == 1000.0 and v["earn"]["title"] == "Earn"
+    acc = {"kind": "bybit", "id": 1, "name": "Main", "ok": True, "balance": {"equity": 500.0}, "positions": [],
+           "other_wallets": v}
+    s = pf.summarize([acc], [])["summary"]
+    assert (s["equity_usdt"], s["other_usdt"], s["total_usdt"]) == (500.0, 1100.0, 1600.0)

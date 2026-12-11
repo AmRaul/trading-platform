@@ -371,6 +371,47 @@ class BybitExecutorAdapter:
                 "wallet": num(coin.get("walletBalance")), "available": num(coin.get("availableToWithdraw")),
                 "unrealized_pnl": num(coin.get("unrealisedPnl")), "margin": num(coin.get("totalPositionIM"))}
 
+    async def other_wallets(self) -> Dict:
+        """Деньги вне торгового счёта (в equity не входят): счёт финансирования (FUND) и Bybit Earn
+        (гибкие сбережения и on-chain). Количество монет, без оценки в $ — её делает вызывающий.
+        Нужны права ключа на чтение: Wallet (финансирование) и Earn. Нет прав — ошибка своего раздела."""
+        def num(x):
+            try:
+                return float(x)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def denied(e: Exception) -> str:
+            t = str(e)
+            if "10005" in t or "ermission" in t:
+                return "у ключа нет права на чтение этого раздела"
+            return t[:200]
+
+        out: Dict = {}
+        try:
+            r = await self._run(lambda: self._client.get_coins_balance(accountType="FUND"))
+            coins = [{"coin": c["coin"], "amount": num(c.get("walletBalance"))}
+                     for c in (r.get("result") or {}).get("balance") or [] if num(c.get("walletBalance")) > 0]
+            out["funding"] = {"ok": True, "coins": coins}
+        except Exception as e:
+            out["funding"] = {"ok": False, "coins": [], "error": denied(e)}
+
+        earn, errors = {}, []
+        for category in ("FlexibleSaving", "OnChain"):
+            try:
+                r = await self._run(lambda c=category: self._client._submit_request(
+                    method="GET", path=f"{self._client.endpoint}/v5/earn/position", query={"category": c}, auth=True))
+                for p in (r.get("result") or {}).get("list") or []:
+                    amt = num(p.get("amount")) + num(p.get("claimableYield"))
+                    if amt > 0:
+                        earn[p["coin"]] = earn.get(p["coin"], 0.0) + amt
+            except Exception as e:
+                errors.append(denied(e))
+        coins = [{"coin": c, "amount": a} for c, a in earn.items()]
+        out["earn"] = ({"ok": True, "coins": coins} if len(errors) < 2
+                       else {"ok": False, "coins": [], "error": errors[0]})
+        return out
+
     async def account_overview(self, days: int = 30, now_ms: Optional[int] = None) -> Dict:
         """Всё, что видно на счёте: открытые позиции (включая ручные) и закрытые сделки
         за days дней (Bybit closed-pnl, окнами по 7 дней — больше API за раз не отдаёт).
