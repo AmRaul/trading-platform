@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   IChartApi, ISeriesApi, IPriceLine, SeriesMarker, Time, UTCTimestamp,
 } from 'lightweight-charts';
 import type { BotsChart } from '@/lib/types';
+import ChartDrawings from '@/components/ChartDrawings';
 
 /** Цвет бота по его порядку на графике */
 export const BOT_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#fb7185', '#facc15', '#60a5fa'];
@@ -81,6 +82,8 @@ interface Props {
 export default function BotsChartView({ data, botColor, botName, onHover, focus }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const [api, setApi] = useState<{ chart: IChartApi; series: ISeriesApi<'Candlestick'> } | null>(null);
+  const times = useMemo(() => data.candles.map(c => c.time), [data.candles]);
   const onHoverRef = useRef(onHover);
   onHoverRef.current = onHover;
   // Масштаб, который выбрал пользователь, переживает обновление данных раз в минуту;
@@ -109,6 +112,7 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
         wickUpColor: '#16a34a', wickDownColor: '#dc2626',
       });
       candles.setData(data.candles.map(c => ({ ...c, time: c.time as UTCTimestamp })));
+      setApi({ chart, series: candles });
 
       // Индикаторы: одинаковые сигналы ботов (сторона + параметры) — одна отрисовка
       const drawn = new Set<string>();
@@ -224,6 +228,7 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
         const r = chart.timeScale().getVisibleRange();
         viewRef.current = { key: viewKey, range: r ? { from: r.from as number, to: r.to as number } : null };
       }
+      setApi(null);
       chart?.remove();
       chartRef.current = null;
     };
@@ -235,5 +240,11 @@ export default function BotsChartView({ data, botColor, botName, onHover, focus 
     chartRef.current.timeScale().setVisibleRange({ from: focus.from as UTCTimestamp, to: focus.to as UTCTimestamp });
   }, [focus]);
 
-  return <div ref={box} className="w-full h-[560px] rounded border border-gray-700" />;
+  return (
+    <div className="relative">
+      <div ref={box} className="w-full h-[560px] rounded border border-gray-700" />
+      <ChartDrawings chart={api?.chart ?? null} series={api?.series ?? null} times={times}
+        tfSec={tfSeconds(data.timeframe)} storageKey={data.symbol} />
+    </div>
+  );
 }
