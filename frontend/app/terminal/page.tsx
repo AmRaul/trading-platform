@@ -52,6 +52,7 @@ function Terminal() {
   const [accKey, setAccKey] = useState<string | null>(() => load('terminal-account-key', null));
   const [showWalls, setShowWalls] = useState<boolean>(() => load('terminal-walls', true));
   const [showScreener, setShowScreener] = useState<boolean>(() => load('terminal-screener', true));
+  const [screenerCompact, setScreenerCompact] = useState<boolean>(() => load('terminal-screener-compact', true));
   const [tool, setTool] = useState<'none' | 'hline'>('none');
   const [drawings, setDrawings] = useState<number[]>([]);
   const [live, setLive] = useState<Candle | null>(null);
@@ -90,6 +91,7 @@ function Terminal() {
   useEffect(() => { if (accKey !== null) save('terminal-account-key', accKey); }, [accKey]);
   useEffect(() => { save('terminal-walls', showWalls); }, [showWalls]);
   useEffect(() => { save('terminal-screener', showScreener); }, [showScreener]);
+  useEffect(() => { save('terminal-screener-compact', screenerCompact); }, [screenerCompact]);
   const account = accounts.find(a => accountKey(a) === accKey) ?? null;
   const ref: AccountRef | null = account ? { exchange: account.exchange, id: account.id } : null;
   const caps = account?.capabilities ?? { limit: true, cancel: true, amend: true, partial_close: true };
@@ -336,14 +338,16 @@ function Terminal() {
 
       <div className="flex flex-col lg:flex-row">
         {showScreener && (
-          <div className="lg:w-72 h-[40vh] lg:h-auto lg:max-h-[calc(62vh+260px)] border-r border-[#1d292f] bg-[#0b1013] shrink-0">
-            <ScreenerPanel symbol={symbol} onSelect={s => { setSymbol(s); setSymbolInput(s); }} />
+          <div className={`${screenerCompact ? 'lg:w-44' : 'lg:w-72'} h-[40vh] lg:h-auto lg:max-h-[calc(62vh+260px)] border-r border-[#1d292f] bg-[#0b1013] shrink-0`}>
+            <ScreenerPanel symbol={symbol} onSelect={s => { setSymbol(s); setSymbolInput(s); }}
+              compact={screenerCompact} onToggleCompact={() => setScreenerCompact(!screenerCompact)} />
           </div>
         )}
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="h-[62vh] min-h-[440px] bg-[#0b1013]">
             {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} source={source} /> : candlesQ.data ? (
               <TerminalChart data={candlesQ.data} live={live} lines={lines} drawings={drawings} tool={tool}
+                onDrawingTool={() => setTool('none')}
                 onAddDrawing={p => setDraw([...drawings, p])}
                 onRemoveDrawing={i => setDraw(drawings.filter((_, j) => j !== i))}
                 onMoveDrawing={(i, p) => setDraw(drawings.map((x, j) => (j === i ? p : x)))}

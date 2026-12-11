@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import ChartDrawings from '@/components/ChartDrawings';
 import type { IChartApi, IPriceLine, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
 import type { Candle, CandlesResponse } from '@/lib/terminal';
 
@@ -27,6 +28,8 @@ interface Props {
   onLineDrop: (id: string, price: number) => Promise<boolean>;
   /** Двойной клик или Shift+клик — цена в панель ордера */
   onPickPrice: (price: number) => void;
+  /** Включили линейку или Фибоначчи — горизонтальную линию выключить */
+  onDrawingTool?: () => void;
 }
 
 const PALETTE = ['#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#facc15', '#fb7185', '#60a5fa'];
@@ -52,6 +55,13 @@ export default function TerminalChart(props: Props) {
   const indSpec = data.indicators.map(l => `${l.key}@${l.pane}`).join(',');
   const chartKey = `${data.symbol}|${data.timeframe}|${indSpec}`;
   const ready = useRef<string>('');
+  const [api, setApi] = useState<{ chart: IChartApi; series: ISeriesApi<'Candlestick'> } | null>(null);
+  const times = useMemo(() => {
+    const t = data.candles.map(c => c.time);
+    if (live && (!t.length || live.time > t[t.length - 1])) t.push(live.time);
+    return t;
+  }, [data.candles, live]);
+  const tfSec = data.timeframe === 'D' ? 86400 : data.timeframe === 'W' ? 604800 : Number(data.timeframe) * 60;
 
   // График создаётся заново только при смене монеты, ТФ или набора индикаторов — масштаб не сбрасывается
   useEffect(() => {
@@ -78,6 +88,7 @@ export default function TerminalChart(props: Props) {
         priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
       });
       candlesRef.current = candles;
+      setApi({ chart, series: candles });
       const vol = chart.addSeries(lc.HistogramSeries, {
         priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
       });
@@ -107,6 +118,7 @@ export default function TerminalChart(props: Props) {
     })();
     return () => {
       disposed = true;
+      setApi(null);
       chart?.remove();
       chartRef.current = null;
       candlesRef.current = null;
@@ -271,5 +283,11 @@ export default function TerminalChart(props: Props) {
     };
   }, [tool]);
 
-  return <div ref={box} className="w-full h-full min-h-[420px]" />;
+  return (
+    <div className="relative w-full h-full min-h-[420px]">
+      <div ref={box} className="w-full h-full min-h-[420px]" />
+      <ChartDrawings chart={api?.chart ?? null} series={api?.series ?? null} times={times} tfSec={tfSec}
+        storageKey={data.symbol} shiftRuler={false} onActivate={props.onDrawingTool} />
+    </div>
+  );
 }

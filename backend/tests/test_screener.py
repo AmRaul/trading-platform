@@ -45,3 +45,61 @@ def test_hour_turnover_from_minutes():
     rows += [[str(10 * 3_600_000 + i * 60_000), 0, 0, 0, 0, 0, "100"] for i in range(20)]  # текущий час
     assert hour_turnover(rows, now) == 120
     assert hour_turnover(rows[30:], now) is None  # прошлый час неполный
+
+
+# ---------- скан: прошлый результат сразу, свежий в фоне, пауза при ограничении Bybit ----------
+import asyncio  # noqa: E402
+import time  # noqa: E402
+
+import pytest  # noqa: E402
+
+from app.application import screener as sc  # noqa: E402
+
+
+@pytest.fixture
+def fresh_state(monkeypatch):
+    monkeypatch.setattr(sc, "_cache", {"at": 0.0, "data": None})
+    monkeypatch.setattr(sc, "_state", {"task": None, "pause_until": 0.0})
+    monkeypatch.setattr(sc, "_lock", asyncio.Lock())
+
+
+@pytest.mark.asyncio
+async def test_first_request_waits_then_stale_served_while_refreshing(fresh_state, monkeypatch):
+    calls = []
+
+    async def scan_now():
+        calls.append(1)
+        await asyncio.sleep(0.05)
+        return {"scanned_at_ms": len(calls), "rows": [], "universe": 0}
+    monkeypatch.setattr(sc, "_scan_now", scan_now)
+
+    first = await sc.scan()                       # данных нет — ждём скан
+    assert first["scanned_at_ms"] == 1 and not first["stale"]
+    assert (await sc.scan())["scanned_at_ms"] == 1 and len(calls) == 1   # кэш свежий — Bybit не трогаем
+
+    sc._cache["at"] = time.time() - sc.SCAN_TTL_SEC - 1   # кэш устарел
+    t0 = time.monotonic()
+    r = await sc.scan()
+    assert time.monotonic() - t0 < 0.03           # ответ сразу, без ожидания скана
+    assert r["scanned_at_ms"] == 1 and r["stale"] and r["refreshing"]
+    await sc.scan()                                # второй запрос не запускает второй скан
+    await sc._state["task"]
+    assert len(calls) == 2 and (await sc.scan())["scanned_at_ms"] == 2
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_pauses_screener_and_keeps_old_data(fresh_state, monkeypatch):
+    sc._cache.update(at=time.time() - 999, data={"scanned_at_ms": 7, "rows": [], "universe": 0})
+
+    class Http:
+        def get_tickers(self, **kw):
+            return {"retCode": 10006, "retMsg": "Too many visits!"}
+    monkeypatch.setattr(sc.bybit_client, "http_client", Http(), raising=False)
+
+    r = await sc.scan()
+    assert r["scanned_at_ms"] == 7 and r["stale"]
+    await sc._state["task"]
+    assert sc._state["pause_until"] > time.time() + sc.BACKOFF_SEC - 5
+    # пока пауза — новых сканов нет
+    await sc.scan()
+    assert sc._state["task"].done()
