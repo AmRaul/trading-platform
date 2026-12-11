@@ -45,7 +45,9 @@ async def _exchange_account(kind: str, account, reader, bots: Dict) -> Dict:
     head = {"kind": kind, "id": account.id, "name": account.name}
     if reader is None:
         return {**head, "ok": False, "error": "нет ключа Bybit «только чтение» — счёт не виден", "positions": []}
-    other = getattr(reader, "other_wallets", None)  # Bybit: финансирование и Earn
+    # Финансирование и Earn — только у своих счетов Bybit. Cryptorg читается тем же адаптером Bybit
+    # (ключ «Bybit-ликвидность» из Cryptorg), но таких разделов у Cryptorg нет.
+    other = getattr(reader, "other_wallets", None) if kind == "bybit" else None
     try:
         bal, pos, *rest = await asyncio.wait_for(
             asyncio.gather(reader.wallet_balance(), reader.open_positions(), *([other()] if other else [])),
