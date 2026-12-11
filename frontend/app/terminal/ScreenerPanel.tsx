@@ -20,8 +20,11 @@ const COLS: { k: SortKey; l: string; t: string }[] = [
   { k: 'change_24h_pct', l: '24ч', t: 'изменение цены за 24 часа, %' },
 ];
 
-/** Скринер: волатильные монеты из топ-50 Bybit по обороту. Клик — открыть монету на графике. */
-export default function ScreenerPanel({ symbol, onSelect }: { symbol: string; onSelect: (s: string) => void }) {
+/** Скринер: волатильные монеты из топ-50 Bybit по обороту. Клик — открыть монету на графике.
+ *  compact — узкая колонка (монета, режим и одна метрика — та, по которой сортировка), чтобы не отнимать ширину у графика. */
+export default function ScreenerPanel({ symbol, onSelect, compact, onToggleCompact }: {
+  symbol: string; onSelect: (s: string) => void; compact: boolean; onToggleCompact: () => void;
+}) {
   const [onlyVolatile, setOnlyVolatile] = useState(true);
   const [sort, setSort] = useState<SortKey>('avg_candle_pct');
   const q = useQuery({
@@ -37,17 +40,26 @@ export default function ScreenerPanel({ symbol, onSelect }: { symbol: string; on
   }, [q.data, onlyVolatile, sort]);
 
   const num = (x: number | null, d = 1) => (x == null ? '—' : x.toFixed(d));
+  const cols = compact ? COLS.filter(c => c.k === sort) : COLS;
   return (
     <div className="flex flex-col h-full text-xs">
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-[#1d292f]">
-        <span className="font-semibold text-gray-300">Скринер</span>
-        <label className="flex items-center gap-1 text-gray-400 cursor-pointer" title="средняя минутная свеча от 0.5%">
+        {!compact && <span className="font-semibold text-gray-300">Скринер</span>}
+        <label className="flex items-center gap-1 text-gray-400 cursor-pointer" title="только волатильные: средняя минутная свеча от 0.5%">
           <input type="checkbox" checked={onlyVolatile} onChange={e => setOnlyVolatile(e.target.checked)} />
-          волатильные
+          {compact ? 'волат.' : 'волатильные'}
         </label>
+        {compact && (
+          <select value={sort} onChange={e => setSort(e.target.value as SortKey)} title="метрика и сортировка"
+            className="bg-[#0b1013] border border-[#1d292f] rounded text-gray-300 px-0.5">
+            {COLS.map(c => <option key={c.k} value={c.k}>{c.l}</option>)}
+          </select>
+        )}
         <span className="ml-auto text-gray-500">
-          {q.isFetching ? '…' : q.data?.scanned_at_ms ? new Date(q.data.scanned_at_ms).toLocaleTimeString().slice(0, 5) : ''}
+          {q.isFetching ? '…' : !compact && q.data?.scanned_at_ms ? new Date(q.data.scanned_at_ms).toLocaleTimeString().slice(0, 5) : ''}
         </span>
+        <button onClick={onToggleCompact} title={compact ? 'развернуть: все колонки' : 'свернуть в узкую колонку — шире график'}
+          className="hidden lg:block text-gray-400 hover:text-white px-1">{compact ? '»' : '«'}</button>
       </div>
       {q.error ? <div className="p-2 text-red-400">{apiError(q.error)}</div>
         : !q.data ? <div className="p-2 text-gray-500">Сканирую топ-50…</div>
@@ -57,7 +69,7 @@ export default function ScreenerPanel({ symbol, onSelect }: { symbol: string; on
               <thead className="sticky top-0 bg-[#0b1013]">
                 <tr className="text-gray-500">
                   <th className="text-left font-normal px-2 py-1">Монета</th>
-                  {COLS.map(c => (
+                  {cols.map(c => (
                     <th key={c.k} title={c.t} onClick={() => setSort(c.k)}
                       className={`text-right font-normal px-1 py-1 cursor-pointer ${sort === c.k ? 'text-white' : ''}`}>{c.l}</th>
                   ))}
@@ -73,10 +85,7 @@ export default function ScreenerPanel({ symbol, onSelect }: { symbol: string; on
                         <div>{r.symbol.replace(/USDT$/, '')}</div>
                         {reg && <span title={reg.hint} className={`px-1 rounded text-[10px] ${reg.cls}`}>{reg.label}</span>}
                       </td>
-                      <td className={`text-right px-1 ${r.avg_candle_pct >= 1.5 ? 'text-amber-300' : ''}`}>{num(r.avg_candle_pct, 2)}</td>
-                      <td className={`text-right px-1 ${(r.vol_1h_pct ?? 0) >= 15 ? 'text-amber-300' : (r.vol_1h_pct ?? 99) < 5 ? 'text-gray-500' : ''}`}>{num(r.vol_1h_pct)}</td>
-                      <td className={`text-right px-1 ${(r.range_pct ?? 50) >= 80 ? 'text-[#5fe3bd]' : (r.range_pct ?? 50) <= 20 ? 'text-[#f47b69]' : ''}`}>{num(r.range_pct, 0)}</td>
-                      <td className={`text-right px-1 ${r.change_24h_pct >= 0 ? 'text-[#5fe3bd]' : 'text-[#f47b69]'}`}>{num(r.change_24h_pct)}</td>
+                      {cols.map(c => <Cell key={c.k} k={c.k} r={r} num={num} />)}
                     </tr>
                   );
                 })}
@@ -86,4 +95,14 @@ export default function ScreenerPanel({ symbol, onSelect }: { symbol: string; on
         )}
     </div>
   );
+}
+
+function Cell({ k, r, num }: { k: SortKey; r: ScreenerRow; num: (x: number | null, d?: number) => string }) {
+  if (k === 'avg_candle_pct')
+    return <td className={`text-right px-1 ${r.avg_candle_pct >= 1.5 ? 'text-amber-300' : ''}`}>{num(r.avg_candle_pct, 2)}</td>;
+  if (k === 'vol_1h_pct')
+    return <td className={`text-right px-1 ${(r.vol_1h_pct ?? 0) >= 15 ? 'text-amber-300' : (r.vol_1h_pct ?? 99) < 5 ? 'text-gray-500' : ''}`}>{num(r.vol_1h_pct)}</td>;
+  if (k === 'range_pct')
+    return <td className={`text-right px-1 ${(r.range_pct ?? 50) >= 80 ? 'text-[#5fe3bd]' : (r.range_pct ?? 50) <= 20 ? 'text-[#f47b69]' : ''}`}>{num(r.range_pct, 0)}</td>;
+  return <td className={`text-right px-1 ${r.change_24h_pct >= 0 ? 'text-[#5fe3bd]' : 'text-[#f47b69]'}`}>{num(r.change_24h_pct)}</td>;
 }
