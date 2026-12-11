@@ -432,6 +432,51 @@ async def history(exchange: str, account_id: int, days: int = Query(7, ge=1, le=
 
 # ---------- скринер ----------
 
+# ---------- монеты биржи и избранное ----------
+
+MAX_FAVORITES = 100
+SYMBOL_RE = r"^[A-Z0-9]{2,25}USDT$"
+
+
+@router.get("/symbols")
+async def symbols(exchange: str = Query("bybit"), current_user: User = Depends(get_current_user)):
+    """Все USDT-перпы биржи с ценой, изменением за 24 ч и оборотом (кэш: список 6 ч, цены 30 с)."""
+    from app.application.market_symbols import EXCHANGES as SYMBOL_EXCHANGES, symbols as load
+    if exchange not in SYMBOL_EXCHANGES:
+        raise HTTPException(status_code=404, detail=f"Список монет для {exchange} не поддерживается")
+    try:
+        return await asyncio.wait_for(load(exchange), 20)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Биржа не ответила")
+
+
+class FavoritesIn(BaseModel):
+    symbols: List[str] = Field(default_factory=list, max_length=MAX_FAVORITES)
+
+
+@router.get("/favorites")
+async def favorites(current_user: User = Depends(get_current_user)):
+    """Избранные монеты — одни на все биржи (по названию монеты), в порядке добавления."""
+    return {"symbols": current_user.terminal_favorites or []}
+
+
+@router.put("/favorites")
+async def save_favorites(body: FavoritesIn, db: AsyncSession = Depends(get_db),
+                         current_user: User = Depends(get_current_user)):
+    import re
+    out: List[str] = []
+    for s in body.symbols:
+        s = _symbol(s)
+        if not re.match(SYMBOL_RE, s):
+            raise HTTPException(status_code=422, detail=f"Неверная монета: {s}")
+        if s not in out:
+            out.append(s)
+    user = await db.get(User, current_user.id)
+    user.terminal_favorites = out
+    await db.commit()
+    return {"symbols": out}
+
+
 @router.get("/screener")
 async def screener(current_user: User = Depends(get_current_user)):
     """Волатильные монеты из топ-50 USDT-перпов Bybit по обороту: размер минутной свечи, доля часа

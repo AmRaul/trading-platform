@@ -69,6 +69,9 @@ export const terminalApi = {
     api.get<CandlesResponse>('/api/terminal/candles', { params: p }),
   indicators: () => api.get<Record<string, string>>('/api/terminal/indicators'),
   screener: () => api.get<ScreenerResponse>('/api/terminal/screener'),
+  symbols: (exchange: 'bybit' | 'bitget') => api.get<SymbolsResponse>('/api/terminal/symbols', { params: { exchange } }),
+  favorites: () => api.get<{ symbols: string[] }>('/api/terminal/favorites'),
+  saveFavorites: (symbols: string[]) => api.put<{ symbols: string[] }>('/api/terminal/favorites', { symbols }),
   place: (a: AccountRef, body: OrderPayload) => api.post(`${base(a)}/orders`, body),
   cancel: (a: AccountRef, orderId: string, symbol: string) => api.post(`${base(a)}/orders/${orderId}/cancel`, { symbol }),
   amend: (a: AccountRef, orderId: string, symbol: string, price: number) =>
@@ -105,6 +108,8 @@ export interface ScreenerRow {
   vol_1h_pct: number | null; open_interest: number; funding_rate: number;
   regime: 'PUMPING' | 'DUMPING' | 'TURNING' | 'COOLING' | null; volatile: boolean;
 }
+export interface SymbolRow { symbol: string; base: string; last_price: number | null; change_24h_pct: number | null; turnover_24h: number | null }
+export interface SymbolsResponse { exchange: 'bybit' | 'bitget'; symbols: SymbolRow[]; stale: boolean; error?: string }
 export interface ScreenerResponse { scanned_at_ms: number | null; rows: ScreenerRow[]; universe?: number; error?: string; stale?: boolean; refreshing?: boolean }
 
 /** Текст ошибки из ответа API */
