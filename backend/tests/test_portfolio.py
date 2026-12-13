@@ -193,3 +193,19 @@ def test_value_wallets_and_total():
            "other_wallets": v}
     s = pf.summarize([acc], [])["summary"]
     assert (s["equity_usdt"], s["other_usdt"], s["total_usdt"]) == (500.0, 1100.0, 1600.0)
+
+
+@pytest.mark.asyncio
+async def test_cryptorg_account_has_no_funding_or_earn():
+    """Cryptorg читается адаптером Bybit, но финансирования и Earn у него нет — не запрашиваем и не показываем."""
+    from app.api.routes import portfolio as pf
+    c = MagicMock()
+    c.get_wallet_balance.return_value = {"retCode": 0, "result": {"list": [{"totalEquity": "100"}]}}
+    c.get_positions.return_value = {"retCode": 0, "result": {"list": []}}
+    reader = _ex(c)
+    acc = SimpleNamespace(id=5, name="Cryptorg")
+    r = await pf._exchange_account("cryptorg", acc, reader, {})
+    assert r["ok"] and "other_wallets" not in r
+    c.get_coins_balance.assert_not_called()
+    r = await pf._exchange_account("bybit", acc, reader, {})
+    assert "other_wallets" in r
