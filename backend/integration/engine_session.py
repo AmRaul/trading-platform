@@ -20,6 +20,11 @@ def ok(cond, msg):
     print(("OK  " if cond else "FAIL") + " " + msg)
     if not cond: raise SystemExit(1)
 
+async def settle(e):
+    """Дождаться фоновой записи стопа (StrategyEngine._schedule_stop_persist)."""
+    if e._persist_task is not None:
+        await e._persist_task
+
 def checked_out():
     return sa_engine.pool.checkedout()
 
@@ -50,15 +55,26 @@ async def main():
     except RuntimeError:
         ok(True, "обращение к db вне операции — явная ошибка, а не тихая долгая сессия")
 
-    # тики: стоп подтягивается в памяти, БД не трогается
+    # тики: стоп подтягивается в памяти и Redis; в базу — фоновой записью (не чаще STOP_PERSIST_SEC)
     for price in (100.5, 101.0, 101.5):
         await e.on_price_update(price)
-    ok(checked_out() == 0, "тики без событий не держат соединение")
-    e.position.current_sl = 99.25  # как сделал бы трейлинг на тике — изменение только в памяти
-    sl_mem = e.position.current_sl
+    e.position.current_sl = 99.25  # как сделал бы трейлинг на тике
+    await e.on_price_update(101.5)  # тик пишет стоп в Redis и ставит фоновую запись в базу
+    await settle(e)
+    ok(checked_out() == 0, "тики не держат соединение (фоновая запись стопа его вернула)")
     async with AsyncSessionLocal() as db:
         sl_db = (await db.get(Position, pos_id)).current_sl
-    ok(sl_mem > 98.0 and sl_db == 98.0, f"трейлинг в памяти {sl_mem:.4f}, в базе пока {sl_db} (как и раньше)")
+    ok(sl_db == e.position.current_sl > 98.0, f"подтянутый стоп {sl_db:.4f} записан в базу в фоне")
+
+    # перезапуск: в базе старый стоп, в Redis — подтянутый → новый движок берёт подтянутый
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("update positions set current_sl=98.0 where id=:i"), {"i": pos_id}); await db.commit()
+    e2 = StrategyEngine(bot_id)
+    await e2.initialize()
+    ok(e2.position.current_sl == e.position.current_sl,
+       f"перезапуск не ослабил стоп: {e2.position.current_sl:.4f} из Redis, а не 98.0 из базы")
+
+    sl_mem = e.position.current_sl
 
     # изменение из API в другой сессии (is_bot_managed) — движок не затирает чужие поля
     async with AsyncSessionLocal() as db:
@@ -88,6 +104,7 @@ async def main():
     await e._add_pyramiding_order(102.0)
     e._add_order_uc.execute = orig
     await e.on_price_update(101.7)
+    await settle(e)
     ok(e.position.is_open and checked_out() == 0, "добор с ошибкой: rollback, позиция цела, тики идут")
 
     # добор по-настоящему: цена 104 → второй ордер в базе
