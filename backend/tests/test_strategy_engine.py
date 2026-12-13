@@ -238,3 +238,75 @@ async def test_trailing_disabled_sl_stays_pinned():
     # dynamic_sl (breakeven + plus), which equals the existing SL — so
     # current_sl stays exactly where it was instead of trailing to 54175.
     assert pos.current_sl == pytest.approx(breakeven_sl)
+
+
+# ── Перезапуск не ослабляет стоп: подтянутый трейлинг берётся из Redis ─────────
+
+from unittest.mock import patch
+from app.services import strategy as strategy_mod
+from app.services.strategy import tighter_stop
+
+
+def test_tighter_stop_picks_protective_side():
+    assert tighter_stop("SHORT", 1714.66, 1682.53) == 1682.53
+    assert tighter_stop("LONG", 48500.0, 49000.0) == 49000.0
+    assert tighter_stop("SHORT", 0, 1682.53) == 1682.53
+    assert tighter_stop("LONG", 48500.0, None) == 48500.0
+
+
+def _restore_engine(side, db_sl, trailing=True):
+    bot = make_mock_bot(config=make_bot_config(), state="PYRAMIDING")
+    bot.side = side
+    pos = make_mock_position(average_price=1707.215, total_size=1000.0, current_sl=db_sl, order_count=4)
+    pos.id = 66
+    pos.trailing_enabled = trailing
+    engine = StrategyEngine.__new__(StrategyEngine)
+    engine.bot_id, engine.bot, engine.position = bot.id, bot, pos
+    return engine, pos
+
+
+@pytest.mark.asyncio
+async def test_restart_keeps_trailed_stop_from_redis():
+    # случай бота 5 (29.11): в базе стоп после 4-го ордера, в Redis — подтянутый трейлинг
+    engine, pos = _restore_engine("SHORT", 1741.36)
+    with patch.object(strategy_mod, "get_position_state",
+                      AsyncMock(return_value={"position_id": 66, "current_sl": 1682.53})):
+        await engine._restore_trailing_stop()
+    assert pos.current_sl == 1682.53
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,trailing", [
+    ({"position_id": 65, "current_sl": 1682.53}, True),   # Redis от прошлой позиции
+    ({"position_id": 66, "current_sl": 1750.0}, True),    # в Redis стоп хуже — не ослабляем
+    ({"position_id": 66, "current_sl": 1682.53}, False),  # трейлинг выключен — стоп закреплён
+    (None, True),
+])
+async def test_restart_ignores_foreign_or_looser_redis_stop(state, trailing):
+    engine, pos = _restore_engine("SHORT", 1741.36, trailing=trailing)
+    with patch.object(strategy_mod, "get_position_state", AsyncMock(return_value=state)):
+        await engine._restore_trailing_stop()
+    assert pos.current_sl == 1741.36
+
+
+@pytest.mark.asyncio
+async def test_trailed_stop_persisted_in_background_throttled():
+    engine, pos = _restore_engine("SHORT", 1700.0)
+    engine._fixed_db = None
+    persist = AsyncMock()
+    with patch.object(StrategyEngine, "_persist_stop", persist):
+        engine._schedule_stop_persist(1000.0)
+        pos.current_sl = 1690.0
+        engine._schedule_stop_persist(1010.0)   # раньше STOP_PERSIST_SEC — не пишем
+        engine._schedule_stop_persist(1031.0)
+        await engine._persist_task
+    assert [c.args for c in persist.call_args_list] == [(66, 1700.0), (66, 1690.0)]
+
+
+@pytest.mark.asyncio
+async def test_request_engine_does_not_persist_on_tick():
+    engine, pos = _restore_engine("SHORT", 1700.0)
+    engine._fixed_db = AsyncMock()
+    with patch.object(StrategyEngine, "_persist_stop", AsyncMock()) as persist:
+        engine._schedule_stop_persist(1000.0)
+    persist.assert_not_called()
