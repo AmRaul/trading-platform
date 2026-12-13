@@ -1,9 +1,10 @@
+import asyncio
 import functools
 from contextlib import asynccontextmanager
 from enum import Enum
 from typing import Optional, Dict
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, inspect as sa_inspect
+from sqlalchemy import select, update, inspect as sa_inspect
 from app.core.database import AsyncSessionLocal
 from app.models import Bot, Position, Order
 from app.domain.trading.entities import OrderInfo
@@ -16,6 +17,7 @@ from app.application.trading.open_position import OpenPositionUseCase
 from app.application.trading.close_position import ClosePositionUseCase
 from app.application.trading.add_pyramiding_order import AddPyramidingOrderUseCase
 from app.application.trading.handle_price_update import HandlePriceUpdateUseCase
+from app.core.redis import get_position_state
 import logging
 import time
 
@@ -36,6 +38,17 @@ CLOSE_RETRY_SEC = 15
 # Добор не исполнился — пауза перед новой попыткой: команда могла исполниться с опозданием,
 # частые повторы рискуют добрать дважды
 ADD_RETRY_SEC = 60
+# Подтянутый трейлинг-стоп пишется в базу в фоне не чаще раза в столько секунд (тик базу не ждёт)
+STOP_PERSIST_SEC = 30
+
+
+def tighter_stop(side: str, a: Optional[float], b: Optional[float]) -> Optional[float]:
+    """Более защитный из двух стопов: у LONG выше, у SHORT ниже. 0/None — стопа нет."""
+    if not a:
+        return b or a
+    if not b:
+        return a
+    return max(a, b) if side == "LONG" else min(a, b)
 
 
 class BotState(str, Enum):
@@ -75,6 +88,10 @@ class StrategyEngine:
     _close_retry_at = 0.0
     _pending_close: Optional[str] = None
     _add_retry_at = 0.0
+    # последний записанный в базу стоп и когда (см. STOP_PERSIST_SEC)
+    _sl_persisted: Optional[float] = None
+    _sl_persist_at = 0.0
+    _persist_task: Optional[asyncio.Task] = None
 
     def __init__(self, bot_id: int, db: Optional[AsyncSession] = None):
         self.bot_id = bot_id
@@ -178,6 +195,50 @@ class StrategyEngine:
         )
         for order in result.scalars().all():
             self.calculator.add_order(OrderInfo(order.order_number, order.price, order.size))
+        await self._restore_trailing_stop()
+        self._sl_persisted = self.position.current_sl
+
+    async def _restore_trailing_stop(self):
+        """Подтянутый на тиках стоп живёт в памяти и Redis, в базу уходит с задержкой. Без этого
+        перезапуск (деплой) брал из базы старый стоп, и первый тик ставил трейлинг от текущей
+        цены — стоп отъезжал против позиции. Берём из Redis, если он защищает лучше.
+        Трейлинг выключен — стоп закреплён руками, его не трогаем."""
+        if not self.position.trailing_enabled:
+            return
+        try:
+            state = await get_position_state(str(self.bot_id))
+        except Exception as e:
+            logger.warning(f"[RESTORE_SL] bot={self.bot_id} Redis недоступен: {e}")
+            return
+        if not state or state.get("position_id") != self.position.id:
+            return
+        best = tighter_stop(self.bot.side, self.position.current_sl, state.get("current_sl"))
+        if best != self.position.current_sl:
+            logger.info(f"[RESTORE_SL] bot={self.bot_id} стоп из Redis: {self.position.current_sl} → {best}")
+            self.position.current_sl = best
+
+    def _schedule_stop_persist(self, now: float):
+        """Фоновая запись подтянутого стопа в базу — тик её не ждёт. Только у движка
+        зарегистрированного бота (без сессии запроса)."""
+        sl = self.position.current_sl
+        if (self._fixed_db is not None or not sl or sl == self._sl_persisted
+                or now - self._sl_persist_at < STOP_PERSIST_SEC):
+            return
+        self._sl_persist_at = now
+        self._sl_persisted = sl
+        # ссылка держит задачу от сборщика мусора до завершения
+        self._persist_task = asyncio.create_task(self._persist_stop(self.position.id, sl))
+
+    async def _persist_stop(self, position_id: int, sl: float):
+        try:
+            async with AsyncSessionLocal() as db:
+                await db.execute(update(Position)
+                                 .where(Position.id == position_id, Position.is_open == True)
+                                 .values(current_sl=sl))
+                await db.commit()
+        except Exception as e:
+            self._sl_persisted = None  # повторим на следующем тике после паузы
+            logger.warning(f"[PERSIST_SL] bot={self.bot_id} не записан: {e}")
 
     @_in_session
     async def manual_entry(self, account_balance: float = None, size_usdt: Optional[float] = None,
@@ -425,6 +486,7 @@ class StrategyEngine:
 
             # 5. Update trailing SL + PnL
             await self._price_update_uc.execute(self.bot, self.position, self.calculator, current_price)
+            self._schedule_stop_persist(now)
 
         except Exception as e:
             logger.error(f"[ERROR] on_price_update bot={self.bot_id}: {e}", exc_info=True)
