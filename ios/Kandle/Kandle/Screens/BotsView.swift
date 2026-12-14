@@ -14,9 +14,11 @@ struct BotsView: View {
     @State private var status: StatusFilter = .all
     @State private var side: SideFilter = .all
     @State private var sort: SortOrder = .openPnl
+    @State private var path: [Int] = []          // открытые экраны ботов (id) — чтобы показать только что созданного
+    @State private var creating = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let bots {
                     let inTab = bots.filter { tab.matches($0) }
@@ -61,6 +63,18 @@ struct BotsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { LiveBadge() }
                 filterMenu
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Новый бот", systemImage: "plus") { creating = true }
+                }
+            }
+            .sheet(isPresented: $creating) {
+                NewBotView { bot in
+                    creating = false
+                    Task {
+                        await load()
+                        path = [bot.id]      // сразу на экран нового бота: там «Войти» / «Ждать сигнал»
+                    }
+                }
             }
             .onChange(of: live.botsVersion) { Task { await load() } }   // вход / закрытие / трейлинг — перечитать
             .navigationDestination(for: Int.self) { id in
@@ -76,7 +90,7 @@ struct BotsView: View {
                 if let bots, filtered(bots.filter { tab.matches($0) }).isEmpty {
                     ContentUnavailableView(bots.isEmpty ? "Ботов нет" : "Ничего не найдено",
                                            systemImage: "line.3.horizontal.decrease.circle",
-                                           description: Text(bots.isEmpty ? "Создать бота можно на сайте."
+                                           description: Text(bots.isEmpty ? "Создай первого кнопкой «+»."
                                                                           : "Попробуй снять фильтры."))
                 }
             }

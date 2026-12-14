@@ -73,9 +73,20 @@ final class APIClient {
         }
     }
 
+    /// GET без разбора — сырой JSON (график передаёт его прямо в страницу с библиотекой графиков).
+    func getData(_ path: String) async throws -> Data {
+        try await send(path: path, method: "GET", authorized: true)
+    }
+
     /// POST без тела с разбором ответа (проверки, команды без параметров).
     func post<T: Decodable>(_ path: String) async throws -> T {
         let data = try await send(path: path, method: "POST", authorized: true)
+        return try JSONDecoder.kandle.decode(T.self, from: data)
+    }
+
+    /// POST с JSON-телом и разбором ответа (создание бота возвращает созданного бота).
+    func post<T: Decodable>(_ path: String, body: some Encodable) async throws -> T {
+        let data = try await send(path: path, method: "POST", body: try JSONEncoder().encode(body), authorized: true)
         return try JSONDecoder.kandle.decode(T.self, from: data)
     }
 
@@ -92,7 +103,10 @@ final class APIClient {
     /// `Authorization` — и запрос придёт без токена (401 "Not authenticated").
     private func send(path: String, method: String, body: Data? = nil,
                       authorized: Bool, retried: Bool = false) async throws -> Data {
-        var request = URLRequest(url: baseURL.appending(path: path))
+        // путь может нести параметры после «?» (`/api/analytics/chart?bot_ids=1`):
+        // appending(path:) закодировал бы «?» как часть пути, а relativeTo разбирает адрес целиком
+        let url = URL(string: path, relativeTo: baseURL)?.absoluteURL ?? baseURL.appending(path: path)
+        var request = URLRequest(url: url)
         request.httpMethod = method
         if let body {
             request.httpBody = body

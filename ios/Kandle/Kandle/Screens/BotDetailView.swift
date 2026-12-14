@@ -15,6 +15,24 @@ struct BotDetailView: View {
             VStack(spacing: 12) {
                 HeaderCard(bot: bot, openPnl: live.unrealizedPnl(of: bot))
 
+                NavigationLink {
+                    ChartView(bot: bot)
+                } label: {
+                    HStack {
+                        Label("График", systemImage: "chart.xyaxis.line")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("свечи, сигналы, ордера")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .card()
+                }
+                .buttonStyle(.plain)
+
                 if bot.forward_test == nil {
                     BotControls(bot: bot) { await reload() }
                 }

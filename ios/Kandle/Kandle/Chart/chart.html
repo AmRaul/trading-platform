@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- масштаб страницы фиксирован: щипок достаётся графику, а не браузеру -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden;
+               -webkit-user-select: none; -webkit-touch-callout: none; }
+  #chart { position: absolute; inset: 0; }
+</style>
+<script src="lightweight-charts.js"></script>
+</head>
+<body>
+<div id="chart"></div>
+<script>
+// График бота для приложения — та же библиотека и та же логика, что на сайте
+// (frontend/app/bots/_components/BotsChartView.tsx). Swift вызывает render(data) и updatePrice(price),
+// а сюда приходит выбор свечи пальцем: window.webkit.messageHandlers.hover.postMessage(время | null).
+
+const LC = LightweightCharts;
+const BOT_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#fb7185', '#facc15', '#60a5fa'];
+const LINE_COLORS = {
+  st_up: '#22c55e', st_down: '#ef4444',
+  trend_ema_slow: '#f8fafc', trend_ema_fast: '#e879f9',
+  mrc_mean: '#e5e7eb', mrc_up1: '#64748b', mrc_lo1: '#64748b', mrc_up2: '#f97316', mrc_lo2: '#22d3ee',
+  donchian_entry: '#22c55e', donchian_exit: '#ef4444',
+};
+const EXIT_LABEL = { SL_HIT: 'стоп', TRAILING_STOP: 'трейл', TAKE_PROFIT: 'тейк', TP_HIT: 'тейк',
+                     MANUAL_CLOSE: 'вручную', EXCHANGE_CLOSED: 'биржа', SIGNAL_EXIT: 'сигнал' };
+
+// Библиотека показывает время в UTC; сдвигаем всё на часовой пояс телефона, чтобы подписи были местные
+const TZ = -new Date().getTimezoneOffset() * 60;
+const local = t => t + TZ;
+
+let chart = null, candles = null, lastBar = null, tfSec = 900, viewKey = '';
+
+function post(name, value) {
+  try { window.webkit.messageHandlers[name].postMessage(value); } catch (e) {}
+}
+
+function render(data) {
+  const key = data.symbol + '|' + data.timeframe;
+  // при обновлении раз в минуту сохраняем, куда пользователь долистал; при смене ТФ — заново
+  const saved = chart && key === viewKey ? chart.timeScale().getVisibleLogicalRange() : null;
+  if (chart) chart.remove();
+  viewKey = key;
+  tfSec = data.timeframe === 'D' ? 86400 : Number(data.timeframe) * 60;
+  const bar = t => Math.floor(t / tfSec) * tfSec;
+  const botIndex = {};
+  data.bots.forEach((b, i) => botIndex[b.id] = i);
+  const botColor = id => BOT_COLORS[(botIndex[id] ?? 0) % BOT_COLORS.length];
+
+  chart = LC.createChart(document.getElementById('chart'), {
+    autoSize: true,
+    layout: { background: { color: '#000000' }, textColor: '#9ca3af', fontSize: 10 },
+    grid: { vertLines: { color: '#16181d' }, horzLines: { color: '#16181d' } },
+    timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#26292f', rightOffset: 4 },
+    rightPriceScale: { borderColor: '#26292f' },
+    crosshair: { mode: LC.CrosshairMode.Normal },
+    // палец по графику: влево-вправо листает, вверх-вниз двигает цены; щипок — масштаб
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+    handleScale: { pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true },
+    kineticScroll: { touch: true },
+  });
+
+  candles = chart.addSeries(LC.CandlestickSeries, {
+    upColor: '#16a34a', downColor: '#dc2626', borderVisible: false,
+    wickUpColor: '#16a34a', wickDownColor: '#dc2626',
+  });
+  const bars = data.candles.map(c => ({ time: local(c.time), open: c.open, high: c.high, low: c.low, close: c.close }));
+  candles.setData(bars);
+  lastBar = bars.length ? { ...bars[bars.length - 1] } : null;
+
+  // Индикаторы: одинаковые у нескольких ботов (сторона + параметры) рисуем один раз
+  const drawn = new Set();
+  for (const b of data.bots) {
+    if (!b.overlay) continue;
+    const k = b.side + JSON.stringify(b.signal);
+    if (drawn.has(k)) continue;
+    drawn.add(k);
+    const up = b.overlay.lines.find(l => l.id === 'st_up');
+    const dn = b.overlay.lines.find(l => l.id === 'st_down');
+    if (up || dn) {   // Supertrend — одна линия, цвет по направлению
+      const pts = [
+        ...(up ? up.points : []).map(p => ({ time: local(p.time), value: p.value, color: LINE_COLORS.st_up })),
+        ...(dn ? dn.points : []).map(p => ({ time: local(p.time), value: p.value, color: LINE_COLORS.st_down })),
+      ].sort((a, c) => a.time - c.time);
+      chart.addSeries(LC.LineSeries, { lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+                                       crosshairMarkerVisible: false }).setData(pts);
+    }
+    for (const line of b.overlay.lines) {
+      if (!line.points.length || line.id.startsWith('st_')) continue;
+      chart.addSeries(LC.LineSeries, {
+        color: LINE_COLORS[line.id] || '#9ca3af',
+        lineWidth: line.id === 'trend_ema_slow' ? 2 : 1,
+        lineType: line.style === 'step' ? LC.LineType.WithSteps : LC.LineType.Simple,
+        lineStyle: line.id === 'mrc_up1' || line.id === 'mrc_lo1' ? LC.LineStyle.Dotted : LC.LineStyle.Solid,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      }).setData(line.points.map(p => ({ time: local(p.time), value: p.value })));
+    }
+  }
+
+  // Значки: сигналы (жёлтые точки), ордера (стрелки цвета бота), выходы (квадраты с итогом)
+  const markers = [];
+  const seen = new Set();
+  for (const b of data.bots) {
+    for (const s of (b.overlay ? b.overlay.signals : [])) {
+      const k = b.side + JSON.stringify(b.signal) + s.time + s.kind;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const below = (s.kind === 'entry') === (b.side === 'LONG');
+      markers.push({ time: local(s.time), position: below ? 'belowBar' : 'aboveBar',
+                     shape: 'circle', color: '#eab308', size: 0.6, text: s.kind === 'entry' ? 'S' : 'X' });
+    }
+  }
+  for (const o of data.orders) {
+    const buy = o.side.toUpperCase() === 'BUY';
+    markers.push({ time: local(bar(o.time)), position: 'atPriceMiddle', price: o.price,
+                   shape: buy ? 'arrowUp' : 'arrowDown', color: botColor(o.bot_id), text: '#' + o.order_number });
+  }
+  for (const x of data.exits) {
+    markers.push({ time: local(bar(x.time)), position: 'atPriceMiddle', price: x.price, shape: 'square',
+                   color: x.pnl >= 0 ? '#22c55e' : '#ef4444',
+                   text: (EXIT_LABEL[x.reason] || x.reason) + ' ' + (x.pnl >= 0 ? '+' : '') + x.pnl.toFixed(1) + '$' });
+  }
+  markers.sort((a, b) => a.time - b.time);
+  LC.createSeriesMarkers(candles, markers);
+
+  // Уровни открытых позиций — подписи у шкалы цен справа, как на сайте
+  const several = data.open_positions.length > 1;
+  const who = id => several ? ((data.bots.find(b => b.id === id) || {}).name || '') + ' ' : '';
+  const line = (price, color, style, title) => price && candles.createPriceLine({
+    price, color, lineStyle: style, lineWidth: 1, axisLabelVisible: true, title });
+  for (const p of data.open_positions) {
+    line(p.average_price, botColor(p.bot_id), LC.LineStyle.Dashed, who(p.bot_id) + 'средняя');
+    line(p.current_sl, '#ef4444', LC.LineStyle.Dashed, who(p.bot_id) + 'стоп');
+    line(p.take_profit, '#22c55e', LC.LineStyle.Dashed, who(p.bot_id) + 'тейк');
+    line(p.trailing_from, '#f59e0b', LC.LineStyle.Dotted, 'трейлинг отсюда');
+    for (const o of (p.planned_orders || [])) {
+      line(o.price, botColor(p.bot_id), LC.LineStyle.Dotted, '#' + o.number + ' $' + o.size_usdt);
+    }
+  }
+
+  // Палец на графике (долгое нажатие) — сообщаем приложению начало свечи в UTC; отпустили — null
+  chart.subscribeCrosshairMove(param => {
+    post('hover', param.time === undefined ? null : param.time - TZ);
+  });
+
+  if (saved) chart.timeScale().setVisibleLogicalRange(saved);
+  else chart.timeScale().setVisibleLogicalRange({ from: bars.length - 70, to: bars.length + 4 });
+}
+
+/// Живая цена из WebSocket двигает последнюю свечу (или открывает новую, если её время прошло)
+function updatePrice(price) {
+  if (!candles || !lastBar) return;
+  const now = local(Math.floor(Date.now() / 1000 / tfSec) * tfSec);
+  if (now > lastBar.time) {
+    lastBar = { time: now, open: lastBar.close, high: price, low: price, close: price };
+  } else {
+    lastBar.close = price;
+    lastBar.high = Math.max(lastBar.high, price);
+    lastBar.low = Math.min(lastBar.low, price);
+  }
+  candles.update({ ...lastBar });
+}
+
+/// Кнопка «вернуться к последним свечам»
+function scrollToNow() {
+  if (chart) chart.timeScale().scrollToRealTime();
+}
+
+post('ready', true);
+</script>
+</body>
+</html>
