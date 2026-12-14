@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- масштаб страницы фиксирован: щипок достаётся графику, а не браузеру -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden;
+               -webkit-user-select: none; -webkit-touch-callout: none; }
+  #chart { position: absolute; inset: 0; }
+</style>
+<script src="lightweight-charts.js"></script>
+</head>
+<body>
+<div id="chart"></div>
+<script>
+// График терминала: свечи монеты, живая свеча из потока биржи, линии позиции и ордеров.
+// Swift вызывает setCandles(данные, палитра), updateBar(свеча), setLevels(уровни).
+// Сюда приходит тап: window.webkit.messageHandlers.tap.postMessage(цена) — приложение ставит её в лимит.
+//
+// Жесты: влево-вправо — листать, щипок — масштаб. Вверх-вниз график НЕ двигает:
+// график стоит на прокручиваемом экране, вертикальный свайп прокручивает экран.
+
+const LC = LightweightCharts;
+let C = null;                    // цвета из приложения (ChartPalette в Palette.swift)
+const TZ = -new Date().getTimezoneOffset() * 60;   // подписи времени — по часам телефона
+const local = t => t + TZ;
+
+let chart = null, candles = null, lastBar = null, viewKey = '', priceLines = [];
+
+function post(name, value) {
+  try { window.webkit.messageHandlers[name].postMessage(value); } catch (e) {}
+}
+
+function setCandles(data, palette) {
+  C = palette;
+  // обновили те же свечи — сохраняем, куда пользователь долистал; другая монета или ТФ — с конца
+  const saved = chart && data.key === viewKey ? chart.timeScale().getVisibleLogicalRange() : null;
+  if (chart) chart.remove();
+  viewKey = data.key;
+  priceLines = [];
+
+  chart = LC.createChart(document.getElementById('chart'), {
+    autoSize: true,
+    layout: { background: { color: C.background }, textColor: C.text, fontSize: 10 },
+    grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+    timeScale: { timeVisible: true, secondsVisible: false, borderColor: C.border, rightOffset: 4 },
+    rightPriceScale: { borderColor: C.border },
+    crosshair: { mode: LC.CrosshairMode.Normal },
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    handleScale: { pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true },
+    kineticScroll: { touch: true },
+  });
+  candles = chart.addSeries(LC.CandlestickSeries, {
+    upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down,
+  });
+  const bars = data.candles.map(c => ({ time: local(c.time), open: c.open, high: c.high, low: c.low, close: c.close }));
+  candles.setData(bars);
+  lastBar = bars.length ? bars[bars.length - 1] : null;
+
+  // короткий тап — цена под пальцем уходит в лимитный ордер (только в поле формы, не на биржу)
+  chart.subscribeClick(param => {
+    if (!param.point) return;
+    const price = candles.coordinateToPrice(param.point.y);
+    if (price !== null && price > 0) post('tap', price);
+  });
+
+  if (saved) chart.timeScale().setVisibleLogicalRange(saved);
+  else chart.timeScale().setVisibleLogicalRange({ from: bars.length - 60, to: bars.length + 4 });
+  if (pendingLevels) { setLevels(pendingLevels); }
+}
+
+/// Текущая свеча из потока биржи: та же — обновить, новая — добавить
+function updateBar(bar) {
+  if (!candles) return;
+  const b = { time: local(bar.time), open: bar.open, high: bar.high, low: bar.low, close: bar.close };
+  if (lastBar && b.time < lastBar.time) return;   // запоздавшее сообщение
+  lastBar = b;
+  candles.update(b);
+}
+
+/// Линии: вход позиции, стоп, тейк, ордера, будущий лимит из формы. Подписи у шкалы цен справа.
+let pendingLevels = null;
+function setLevels(levels) {
+  pendingLevels = levels;
+  if (!candles || !C) return;
+  for (const l of priceLines) candles.removePriceLine(l);
+  const color = { entry: C.text, sl: C.loss, tp: C.profit, order: C.signal, draft: C.trailing };
+  priceLines = levels.map(l => candles.createPriceLine({
+    price: l.price, color: color[l.kind] || C.other, lineWidth: 1, axisLabelVisible: true, title: l.title,
+    lineStyle: l.kind === 'draft' ? LC.LineStyle.Dotted : l.kind === 'entry' ? LC.LineStyle.Solid : LC.LineStyle.Dashed,
+  }));
+}
+
+function scrollToNow() {
+  if (chart) chart.timeScale().scrollToRealTime();
+}
+
+post('ready', true);
+</script>
+</body>
+</html>

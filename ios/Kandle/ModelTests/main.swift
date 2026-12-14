@@ -197,5 +197,17 @@ check(grouped == [.init(price: 100, size: 3), .init(price: 99, size: 3)], "по�
 let groupedAsks = BookGrouping.group([.init(price: 100.1, size: 1), .init(price: 100.9, size: 2), .init(price: 101.5, size: 3)], step: 1, isBid: false)
 check(groupedAsks == [.init(price: 101, size: 3), .init(price: 102, size: 3)], "продажи группируются вверх")
 
+print("\nТерминал: живая свеча графика")
+let klineFeed = MarketFeed()
+klineFeed.start(symbol: "BTCUSDT", source: "bybit", timeframe: "15"); klineFeed.stop()
+klineFeed.handle(#"{"topic":"kline.15.BTCUSDT","type":"snapshot","data":[{"start":1765700100000,"end":1765700999999,"interval":"15","open":"100","close":"101.5","high":"102","low":"99.5","volume":"10","confirm":false}]}"#)
+klineFeed.publish()
+check(klineFeed.bar == .init(time: 1765700100, open: 100, high: 102, low: 99.5, close: 101.5), "Bybit: свеча из kline")
+let candleFeed = MarketFeed()
+candleFeed.start(symbol: "BTCUSDT", source: "bitget", timeframe: "60"); candleFeed.stop()
+candleFeed.handle(#"{"action":"snapshot","arg":{"instType":"USDT-FUTURES","channel":"candle1H","instId":"BTCUSDT"},"data":[["1765699200000","98","99","97","98.5","5","1","1"],["1765702800000","98.5","100","98","99.9","3","1","1"]]}"#)
+candleFeed.publish()
+check(candleFeed.bar?.time == 1765702800 && candleFeed.bar?.close == 99.9, "Bitget: из снимка — последняя свеча")
+
 print(failures == 0 ? "\nВсе проверки прошли" : "\nНе прошло: \(failures)")
 exit(failures == 0 ? 0 : 1)

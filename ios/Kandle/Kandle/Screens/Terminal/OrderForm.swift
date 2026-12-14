@@ -69,6 +69,8 @@ struct OrderForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SymbolBar(exchange: account.exchange)
+            TerminalChart(account: account, draftLimit: draft.isLimit ? draft.limitPrice.value : nil,
+                          draftSide: draft.side, onTap: chartPick)
             HStack(alignment: .top, spacing: 12) {
                 fields
                     .frame(maxWidth: .infinity)
@@ -109,6 +111,20 @@ struct OrderForm: View {
             amountRows
             leverageRow
             stopsRows
+        }
+    }
+
+    /// Тап по графику — та же подстановка, но цена под пальцем произвольная: округляем до шага цены монеты
+    /// (сколько знаков у цен в стакане).
+    private var chartPick: ((Double) -> Void)? {
+        guard let pick = bookPick else { return nil }
+        let feed = terminal.feed
+        let levels = Array(feed.bids.prefix(20)) + Array(feed.asks.prefix(20))
+        guard !levels.isEmpty else { return pick }   // стакана ещё нет — шаг цены не знаем, не округляем
+        let decimals = OrderBookView.observedDecimals(levels)
+        return { price in
+            let factor = pow(10, Double(decimals))
+            pick((price * factor).rounded() / factor)
         }
     }
 

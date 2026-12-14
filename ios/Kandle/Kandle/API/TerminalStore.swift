@@ -25,7 +25,7 @@ final class TerminalStore {
             state = nil
             error = nil
             restTicker = nil   // у Bitget своя цена
-            if pollTask != nil { feed.start(symbol: symbol, source: marketSource) }
+            if pollTask != nil { feed.start(symbol: symbol, source: marketSource, timeframe: timeframe) }
             Task {
                 async let price: Void = refreshTicker()
                 await refresh()
@@ -40,12 +40,21 @@ final class TerminalStore {
             guard symbol != oldValue else { return }
             UserDefaults.standard.set(symbol, forKey: "terminalSymbol")
             restTicker = nil
-            if pollTask != nil { feed.start(symbol: symbol, source: marketSource) }
+            if pollTask != nil { feed.start(symbol: symbol, source: marketSource, timeframe: timeframe) }
             Task { await refreshTicker() }
         }
     }
 
-    /// Живой рынок монеты: стакан и цена по WebSocket биржи.
+    /// Таймфрейм графика терминала: "1", "5", "15", "60", "240", "D".
+    var timeframe: String = UserDefaults.standard.string(forKey: "terminalTimeframe") ?? "15" {
+        didSet {
+            guard timeframe != oldValue else { return }
+            UserDefaults.standard.set(timeframe, forKey: "terminalTimeframe")
+            if pollTask != nil { feed.start(symbol: symbol, source: marketSource, timeframe: timeframe) }
+        }
+    }
+
+    /// Живой рынок монеты: стакан, цена и текущая свеча по WebSocket биржи.
     let feed = MarketFeed()
     /// Запасная цена по REST — пока поток не подключился или оборвался.
     private var restTicker: MarketTicker?
@@ -90,7 +99,7 @@ final class TerminalStore {
 
     func startPolling() {
         guard pollTask == nil else { return }
-        feed.start(symbol: symbol, source: marketSource)
+        feed.start(symbol: symbol, source: marketSource, timeframe: timeframe)
         pollTask = Task {
             while !Task.isCancelled {
                 async let price: Void = refreshTicker()

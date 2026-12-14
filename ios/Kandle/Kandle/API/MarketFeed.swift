@@ -5,14 +5,17 @@ import Observation
 /// Без ключей и без нашего сервера — как сайт (frontend/app/terminal/marketFeeds.ts).
 ///
 /// Протокол:
-/// - Bybit: `orderbook.200.SYMBOL` (снимок, потом изменения) и `tickers.SYMBOL` (цена, изменение за сутки);
-/// - Bitget: каналы `books` и `ticker`, ответ на ping — строка "pong".
+/// - Bybit: `orderbook.200.SYMBOL` (снимок, потом изменения), `tickers.SYMBOL` (цена, изменение за сутки),
+///   `kline.ТФ.SYMBOL` (текущая свеча графика);
+/// - Bitget: каналы `books`, `ticker` и `candle15m`…, ответ на ping — строка "pong".
 ///
 /// Стакан меняется каждые 20–100 мс — экран перерисовываем не чаще 4 раз в секунду.
 /// Обрыв — переподключение через 2 с (у Bybit — по запасному адресу); после него приходит новый снимок.
 @Observable
 final class MarketFeed {
     struct Level: Equatable { let price: Double; let size: Double }
+    /// Свеча: начало в секундах UTC.
+    struct Bar: Equatable, Codable { let time: Int; let open, high, low, close: Double }
 
     private(set) var bids: [Level] = []      // по убыванию цены
     private(set) var asks: [Level] = []      // по возрастанию цены
@@ -23,6 +26,9 @@ final class MarketFeed {
     private(set) var direction = 0
     private(set) var symbol = ""
     private(set) var source = "bybit"
+    private(set) var timeframe = "15"
+    /// Текущая свеча таймфрейма графика — двигает последнюю свечу на графике.
+    private(set) var bar: Bar?
 
     /// Уровней на сторону: 200 — чтобы при группировке по 10–100 шагов осталось что показать
     /// (у BTC 50 уровней по 0.1 $ — это всего 5 $ цены).
@@ -31,17 +37,19 @@ final class MarketFeed {
     @ObservationIgnored private var bidMap: [Double: Double] = [:]
     @ObservationIgnored private var askMap: [Double: Double] = [:]
     @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var pendingBar: Bar?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
 
     // MARK: - Управление
 
-    /// Подключиться к монете (или переключиться). Повторный вызов с той же монетой ничего не делает.
-    func start(symbol: String, source: String) {
-        if loop != nil && symbol == self.symbol && source == self.source { return }
+    /// Подключиться к монете (или переключиться). Повторный вызов с теми же параметрами ничего не делает.
+    func start(symbol: String, source: String, timeframe: String = "15") {
+        if loop != nil && symbol == self.symbol && source == self.source && timeframe == self.timeframe { return }
         stop()
         self.symbol = symbol
         self.source = source
+        self.timeframe = timeframe
         loop = Task { await run() }
     }
 
@@ -53,6 +61,7 @@ final class MarketFeed {
         isLive = false
         bids = []; asks = []; bidMap = [:]; askMap = [:]
         last = nil; changePercent = nil; direction = 0
+        bar = nil; pendingBar = nil
     }
 
     // MARK: - Цикл подключения
@@ -118,12 +127,15 @@ final class MarketFeed {
 
     private var subscriptions: [String] {
         if source == "bitget" {
-            return ["books", "ticker"].map { channel in
+            return ["books", "ticker", "candle" + (Self.bitgetTF[timeframe] ?? "15m")].map { channel in
                 #"{"op":"subscribe","args":[{"instType":"USDT-FUTURES","channel":"\#(channel)","instId":"\#(symbol)"}]}"#
             }
         }
-        return [#"{"op":"subscribe","args":["orderbook.\#(Self.depth).\#(symbol)","tickers.\#(symbol)"]}"#]
+        return [#"{"op":"subscribe","args":["orderbook.\#(Self.depth).\#(symbol)","tickers.\#(symbol)","kline.\#(timeframe).\#(symbol)"]}"#]
     }
+
+    private static let bitgetTF = ["1": "1m", "3": "3m", "5": "5m", "15": "15m", "30": "30m",
+                                   "60": "1H", "120": "2H", "240": "4H", "D": "1D"]
 
     // MARK: - Разбор сообщений
 
@@ -135,7 +147,12 @@ final class MarketFeed {
     }
 
     private func handleBybit(_ m: [String: Any]) {
-        guard let topic = m["topic"] as? String, let d = m["data"] as? [String: Any] else { return }
+        guard let topic = m["topic"] as? String else { return }
+        if topic.hasPrefix("kline."), let rows = m["data"] as? [[String: Any]], let k = rows.last {
+            setBar(time: Self.number(k["start"]).map { Int($0 / 1000) }, k["open"], k["high"], k["low"], k["close"])
+            return
+        }
+        guard let d = m["data"] as? [String: Any] else { return }
         if topic.hasPrefix("orderbook.") {
             applyBook(snapshot: m["type"] as? String == "snapshot", bids: d["b"], asks: d["a"])
         } else if topic.hasPrefix("tickers.") {
@@ -145,8 +162,16 @@ final class MarketFeed {
     }
 
     private func handleBitget(_ m: [String: Any]) {
-        guard let arg = m["arg"] as? [String: Any], let channel = arg["channel"] as? String,
-              let d = (m["data"] as? [[String: Any]])?.first else { return }
+        guard let arg = m["arg"] as? [String: Any], let channel = arg["channel"] as? String else { return }
+        if channel.hasPrefix("candle") {
+            // свечи — массивы строк [время мс, open, high, low, close, …]; в снимке их много — берём последнюю
+            guard let rows = m["data"] as? [[Any]],
+                  let k = rows.max(by: { (Self.number($0.first) ?? 0) < (Self.number($1.first) ?? 0) }), k.count >= 5
+            else { return }
+            setBar(time: Self.number(k[0]).map { Int($0 / 1000) }, k[1], k[2], k[3], k[4])
+            return
+        }
+        guard let d = (m["data"] as? [[String: Any]])?.first else { return }
         if channel == "books" {
             applyBook(snapshot: m["action"] as? String == "snapshot", bids: d["bids"], asks: d["asks"])
         } else if channel == "ticker" {
@@ -178,7 +203,14 @@ final class MarketFeed {
         if let change { changePercent = change * 100 }
     }
 
+    private func setBar(time: Int?, _ open: Any?, _ high: Any?, _ low: Any?, _ close: Any?) {
+        guard let time, let o = Self.number(open), let h = Self.number(high),
+              let l = Self.number(low), let c = Self.number(close) else { return }
+        pendingBar = Bar(time: time, open: o, high: h, low: l, close: c)
+    }
+
     func publish() {
+        if pendingBar != bar { bar = pendingBar }
         guard dirty else { return }
         dirty = false
         bids = bidMap.sorted { $0.key > $1.key }.prefix(Self.depth).map { Level(price: $0.key, size: $0.value) }
