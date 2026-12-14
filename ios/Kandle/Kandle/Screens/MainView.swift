@@ -1,0 +1,24 @@
+import SwiftUI
+
+/// Главный экран после входа: вкладки снизу.
+struct MainView: View {
+    var body: some View {
+        TabView {
+            Tab("Портфель", systemImage: "chart.pie") {
+                PortfolioView()
+            }
+            Tab("Боты", systemImage: "cpu") {
+                BotsView()
+            }
+            Tab("Сделки", systemImage: "list.bullet.rectangle") {
+                TradesView()
+            }
+        }
+    }
+}
+
+#Preview {
+    MainView()
+        .environment(Session(state: .loggedIn))
+        .preferredColorScheme(.dark)
+}
