@@ -4,7 +4,8 @@ import Observation
 /// Терминал ручной торговли: выбранный счёт, его баланс, позиции и ордера, действия над ними.
 ///
 /// Обновление: пока экран «Торговля» открыт — опрос `/state` каждые 3 секунды и сразу после
-/// каждого действия. Ушли с экрана или свернули приложение — опрос останавливается.
+/// каждого действия; цена и стакан — WebSocket биржи (`MarketFeed`). Ушли с экрана или свернули
+/// приложение — и опрос, и поток останавливаются.
 ///
 /// Доступ: вход в «Торговлю» — через Face ID один раз; свернули приложение или вышли из аккаунта —
 /// спросит снова (`lockTrading()`).
@@ -23,7 +24,8 @@ final class TerminalStore {
             UserDefaults.standard.set(accountKey, forKey: "terminalAccount")
             state = nil
             error = nil
-            ticker = nil   // у Bitget своя цена
+            restTicker = nil   // у Bitget своя цена
+            if pollTask != nil { feed.start(symbol: symbol, source: marketSource) }
             Task {
                 async let price: Void = refreshTicker()
                 await refresh()
@@ -37,12 +39,24 @@ final class TerminalStore {
         didSet {
             guard symbol != oldValue else { return }
             UserDefaults.standard.set(symbol, forKey: "terminalSymbol")
-            ticker = nil
+            restTicker = nil
+            if pollTask != nil { feed.start(symbol: symbol, source: marketSource) }
             Task { await refreshTicker() }
         }
     }
-    /// Последняя цена монеты с биржи счёта.
-    private(set) var ticker: MarketTicker?
+
+    /// Живой рынок монеты: стакан и цена по WebSocket биржи.
+    let feed = MarketFeed()
+    /// Запасная цена по REST — пока поток не подключился или оборвался.
+    private var restTicker: MarketTicker?
+
+    /// Последняя цена монеты: из потока, если он живой, иначе по REST.
+    var ticker: MarketTicker? {
+        if feed.isLive, feed.symbol == symbol, let last = feed.last {
+            return MarketTicker(symbol: symbol, last: last, changePercent: feed.changePercent)
+        }
+        return restTicker
+    }
 
     /// Биржа рыночных данных: у счёта Bitget — Bitget, иначе Bybit (Cryptorg торгует на Bybit).
     var marketSource: String { accountKey?.hasPrefix("bitget-") == true ? "bitget" : "bybit" }
@@ -76,6 +90,7 @@ final class TerminalStore {
 
     func startPolling() {
         guard pollTask == nil else { return }
+        feed.start(symbol: symbol, source: marketSource)
         pollTask = Task {
             while !Task.isCancelled {
                 async let price: Void = refreshTicker()
@@ -89,6 +104,7 @@ final class TerminalStore {
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        feed.stop()
     }
 
     /// Счёт для запросов: выбранный, если он ещё есть, иначе первый.
@@ -117,12 +133,12 @@ final class TerminalStore {
     }
 
     func refreshTicker() async {
-        guard isUnlocked else { return }
+        guard isUnlocked, !(feed.isLive && feed.last != nil) else { return }   // поток живой — REST не нужен
         let symbol = self.symbol
         // нет ответа — оставляем прошлую цену: форма покажет её, сервер всё равно сверит со своей
         guard let new = try? await MarketTicker.fetch(symbol: symbol, source: marketSource),
               symbol == self.symbol else { return }
-        ticker = new
+        restTicker = new
     }
 
     private var basePath: String? {

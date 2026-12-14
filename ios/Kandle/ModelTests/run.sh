@@ -4,5 +4,5 @@
 set -e
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/kandle-model-tests"
-swiftc -O -o "$out" Kandle/Models/BotDraft.swift Kandle/Models/TerminalModels.swift Kandle/API/JSONValue.swift ModelTests/main.swift
+swiftc -O -o "$out" Kandle/Models/BotDraft.swift Kandle/Models/TerminalModels.swift Kandle/API/JSONValue.swift Kandle/API/MarketFeed.swift ModelTests/main.swift
 "$out"

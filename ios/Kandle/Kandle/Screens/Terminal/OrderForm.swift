@@ -44,7 +44,8 @@ struct SymbolBar: View {
 
 // MARK: - Форма
 
-/// Форма ордера, как в приложении биржи: Long/Short, рынок/лимит, сумма (или % доступного), плечо, TP/SL.
+/// Форма ордера, как в приложении биржи: слева поля, справа стакан.
+/// Long/Short, рынок/лимит, сумма (или % доступного), плечо, TP/SL.
 /// Кнопка открывает подтверждение со сводкой — ордер уходит только оттуда.
 struct OrderForm: View {
     let account: TradingAccount
@@ -66,20 +67,14 @@ struct OrderForm: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             SymbolBar(exchange: account.exchange)
-            sidePicker
-            if account.caps.limit {
-                Picker("Тип", selection: $draft.isLimit) {
-                    Text("Рынок").tag(false)
-                    Text("Лимит").tag(true)
-                }
-                .pickerStyle(.segmented)
+            HStack(alignment: .top, spacing: 12) {
+                fields
+                    .frame(maxWidth: .infinity)
+                OrderBookView(feed: terminal.feed, onPick: bookPick)
+                    .frame(width: 148)
             }
-            if draft.isLimit { limitPriceRow }
-            amountRows
-            leverageRow
-            stopsRows
             messages
             submitButton
         }
@@ -98,11 +93,40 @@ struct OrderForm: View {
         }
     }
 
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sidePicker
+            if account.caps.limit {
+                Picker("Тип", selection: $draft.isLimit) {
+                    Text("Рынок").tag(false)
+                    Text("Лимит").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            if draft.isLimit {
+                FieldBox(title: "Цена", text: $draft.priceText, invalid: draft.limitPrice == .invalid)
+            }
+            amountRows
+            leverageRow
+            stopsRows
+        }
+    }
+
+    /// Тап по цене в стакане — лимитный ордер по этой цене. Биржа без лимитов (Cryptorg) — тап не работает.
+    private var bookPick: ((Double) -> Void)? {
+        guard account.caps.limit else { return nil }
+        return { price in
+            draft.isLimit = true
+            draft.priceText = price.plain
+        }
+    }
+
     private var sidePicker: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             sideButton("Long", isLong: true, color: .profit)
             sideButton("Short", isLong: false, color: .loss)
         }
+        .sensoryFeedback(.selection, trigger: draft.isLong)
     }
 
     private func sideButton(_ title: String, isLong: Bool, color: Color) -> some View {
@@ -111,64 +135,39 @@ struct OrderForm: View {
             Text(title)
                 .font(.subheadline.weight(.bold))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .foregroundStyle(selected ? .white : .secondary)
                 .background(selected ? color : Color(.tertiarySystemFill), in: .rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: draft.isLong)
-    }
-
-    private var limitPriceRow: some View {
-        LabeledContent("Цена") {
-            HStack(spacing: 8) {
-                TextField("0", text: $draft.priceText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .foregroundStyle(draft.limitPrice == .invalid ? .danger : .primary)
-                Button("Рынок") { if let last { draft.priceText = last.plain } }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .disabled(last == nil)
-            }
-        }
     }
 
     @ViewBuilder
     private var amountRows: some View {
-        LabeledContent("Сумма") {
-            HStack(spacing: 4) {
-                TextField("0", text: $amountText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .foregroundStyle(PriceInput(amountText) == .invalid ? .danger : .primary)
-                    .onChange(of: amountText) { _, text in draft.amount = PriceInput(text).value ?? 0 }
-                Text("USDT").foregroundStyle(.secondary)
-            }
-        }
+        FieldBox(title: "Сумма", text: $amountText, suffix: "USDT", invalid: PriceInput(amountText) == .invalid)
+            .onChange(of: amountText) { _, text in draft.amount = PriceInput(text).value ?? 0 }
         if let available, available > 0 {
-            VStack(spacing: 4) {
-                Slider(value: percentBinding(available), in: 0...1, step: 0.05)
-                HStack {
-                    ForEach([0.25, 0.5, 0.75, 1.0], id: \.self) { p in
-                        Button("\(Int(p * 100))%") { setAmount(OrderDraft.amount(percent: p, available: available, leverage: draft.leverage)) }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .frame(maxWidth: .infinity)
+            Slider(value: percentBinding(available), in: 0...1, step: 0.05)
+            HStack(spacing: 4) {
+                ForEach([0.25, 0.5, 0.75, 1.0], id: \.self) { p in
+                    Button("\(Int(p * 100))%") {
+                        setAmount(OrderDraft.amount(percent: p, available: available, leverage: draft.leverage))
                     }
+                    .font(.caption2.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(Color(.tertiarySystemFill), in: .capsule)
+                    .buttonStyle(.plain)
                 }
             }
         }
-        HStack {
+        VStack(alignment: .leading, spacing: 1) {
             Text("Маржа \(draft.margin.usdt)")
-            Spacer()
             if let qty = draft.quantity(last: last) {
                 Text("≈ \(qty.formatted(.number.precision(.significantDigits(1...6)))) \(base)")
             }
         }
-        .font(.caption)
+        .font(.caption2)
         .foregroundStyle(.secondary)
         .monospacedDigit()
     }
@@ -190,16 +189,26 @@ struct OrderForm: View {
 
     @ViewBuilder
     private var leverageRow: some View {
-        Stepper(value: $draft.leverage, in: 1...OrderDraft.maxLeverage) {
-            HStack {
-                Text("Плечо")
-                Spacer()
-                Text("×\(draft.leverage)").monospacedDigit().fontWeight(.semibold)
-            }
+        HStack {
+            Text("Плечо").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button { draft.leverage = max(1, draft.leverage - 1) } label: { Image(systemName: "minus") }
+                .disabled(draft.leverage <= 1)
+            Text("×\(draft.leverage)")
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .frame(minWidth: 34)
+            Button { draft.leverage = min(OrderDraft.maxLeverage, draft.leverage + 1) } label: { Image(systemName: "plus") }
+                .disabled(draft.leverage >= OrderDraft.maxLeverage)
         }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 10))
+        .sensoryFeedback(.selection, trigger: draft.leverage)
         if let lev = position?.leverage, lev != "\(draft.leverage)" {
-            Label("У открытой позиции ×\(lev) — биржа выставит ×\(draft.leverage) на всю позицию", systemImage: "info.circle")
-                .font(.caption)
+            Text("У позиции ×\(lev) — биржа поменяет на ×\(draft.leverage) для всей позиции")
+                .font(.caption2)
                 .foregroundStyle(.warning)
         }
     }
@@ -207,6 +216,7 @@ struct OrderForm: View {
     @ViewBuilder
     private var stopsRows: some View {
         Toggle("TP / SL", isOn: $draft.withStops)
+            .font(.subheadline)
         if draft.withStops {
             stopField("Стоп-лосс", text: $draft.slText, input: draft.stopLoss)
             stopField("Тейк-профит", text: $draft.tpText, input: draft.takeProfit)
@@ -214,17 +224,11 @@ struct OrderForm: View {
     }
 
     private func stopField(_ title: String, text: Binding<String>, input: PriceInput) -> some View {
-        VStack(alignment: .trailing, spacing: 2) {
-            LabeledContent(title) {
-                TextField("нет", text: text)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .foregroundStyle(input == .invalid ? .danger : .primary)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            FieldBox(title: title, text: text, placeholder: "нет", invalid: input == .invalid)
             if let result = draft.result(at: input.value, last: last) {
                 Text("Результат \(result.signedUsdt)")
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(result.pnlColor)
             }
         }
@@ -276,6 +280,34 @@ struct OrderForm: View {
         if let lev = position?.leverage.flatMap({ Double($0) }), lev >= 1 {
             draft.leverage = min(Int(lev), OrderDraft.maxLeverage)
         }
+    }
+}
+
+/// Поле узкой колонки: подпись сверху, число справа, суффикс. Не число — красным.
+private struct FieldBox: View {
+    let title: String
+    @Binding var text: String
+    var suffix = ""
+    var placeholder = "0"
+    var invalid = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                TextField(placeholder, text: $text)
+                    .keyboardType(.decimalPad)
+                    .monospacedDigit()
+                    .foregroundStyle(invalid ? .danger : .primary)
+                if !suffix.isEmpty {
+                    Text(suffix).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 10))
     }
 }
 

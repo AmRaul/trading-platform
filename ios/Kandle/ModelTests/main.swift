@@ -166,5 +166,36 @@ check(marketBody.contains("\"order_type\":\"market\"") && !marketBody.contains("
 let limitBody = order.body(symbol: "SOLUSDT", clientId: "x")
 check(limitBody.price == 90.5 && limitBody.stop_loss == nil, "лимит: цена есть, выключенные SL/TP не уходят")
 
+print("\nТерминал: поток рынка и стакан")
+let bybitFeed = MarketFeed()
+bybitFeed.start(symbol: "BTCUSDT", source: "bybit"); bybitFeed.stop()   // только чтобы задать биржу и монету
+bybitFeed.handle(#"{"topic":"orderbook.200.BTCUSDT","type":"snapshot","ts":1,"data":{"s":"BTCUSDT","b":[["100.1","2"],["100.0","3"]],"a":[["100.2","1"],["100.3","4"]]}}"#)
+bybitFeed.handle(#"{"topic":"orderbook.200.BTCUSDT","type":"delta","ts":2,"data":{"s":"BTCUSDT","b":[["100.1","0"],["99.9","5"]],"a":[["100.2","1.5"]]}}"#)
+bybitFeed.handle(#"{"topic":"tickers.BTCUSDT","type":"snapshot","data":{"lastPrice":"100.15","price24hPcnt":"-0.0214"}}"#)
+bybitFeed.handle(#"{"topic":"tickers.BTCUSDT","type":"delta","data":{"price24hPcnt":"-0.0200"}}"#)
+bybitFeed.handle(#"{"success":true,"op":"pong"}"#)
+bybitFeed.publish()
+check(bybitFeed.bids.map(\.price) == [100.0, 99.9] && bybitFeed.asks.first == .init(price: 100.2, size: 1.5),
+      "Bybit: снимок + изменения, объём 0 убирает уровень")
+check(bybitFeed.last == 100.15 && abs((bybitFeed.changePercent ?? 0) + 2.0) < 1e-9,
+      "Bybit: цена держится, когда в изменении её нет")
+
+let bitgetFeed = MarketFeed()
+bitgetFeed.start(symbol: "BTCUSDT", source: "bitget"); bitgetFeed.stop()
+bitgetFeed.handle(#"{"action":"snapshot","arg":{"instType":"USDT-FUTURES","channel":"books","instId":"BTCUSDT"},"data":[{"bids":[["60.25","1"]],"asks":[["60.3","2"]],"ts":"1"}]}"#)
+bitgetFeed.handle(#"{"action":"update","arg":{"instType":"USDT-FUTURES","channel":"books","instId":"BTCUSDT"},"data":[{"bids":[["60.250","4"]],"asks":[],"ts":"2"}]}"#)
+bitgetFeed.handle(#"{"action":"snapshot","arg":{"instType":"USDT-FUTURES","channel":"ticker","instId":"BTCUSDT"},"data":[{"lastPr":"60.27","change24h":"0.015"}]}"#)
+bitgetFeed.handle("pong")
+bitgetFeed.publish()
+check(bitgetFeed.bids == [.init(price: 60.25, size: 4)], "Bitget: «60.25» и «60.250» — один уровень")
+check(bitgetFeed.last == 60.27 && abs((bitgetFeed.changePercent ?? 0) - 1.5) < 1e-9, "Bitget: цена и изменение за сутки")
+
+check(BookGrouping.steps(for: 46868) == [1, 10, 100], "шаги группировки BTC")
+check(BookGrouping.steps(for: 187.4).map { ($0 * 1000).rounded() } == [10, 100, 1000], "шаги группировки SOL: 0.01, 0.1, 1")
+let grouped = BookGrouping.group([.init(price: 100.9, size: 1), .init(price: 100.1, size: 2), .init(price: 99.5, size: 3)], step: 1, isBid: true)
+check(grouped == [.init(price: 100, size: 3), .init(price: 99, size: 3)], "покупки группируются вниз")
+let groupedAsks = BookGrouping.group([.init(price: 100.1, size: 1), .init(price: 100.9, size: 2), .init(price: 101.5, size: 3)], step: 1, isBid: false)
+check(groupedAsks == [.init(price: 101, size: 3), .init(price: 102, size: 3)], "продажи группируются вверх")
+
 print(failures == 0 ? "\nВсе проверки прошли" : "\nНе прошло: \(failures)")
 exit(failures == 0 ? 0 : 1)
