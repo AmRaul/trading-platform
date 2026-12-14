@@ -24,4 +24,6 @@ struct ContentView: View {
 #Preview("После входа") {
     ContentView()
         .environment(Session(state: .loggedIn))
+        .environment(AppLock())
+        .environment(LiveUpdates())
 }

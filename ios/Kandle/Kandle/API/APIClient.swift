@@ -52,6 +52,12 @@ final class APIClient {
         accessToken = nil
     }
 
+    /// Действующий access-токен для WebSocket; нет — пробуем обновить по cookie.
+    func validAccessToken() async -> String? {
+        if accessToken == nil { _ = await refresh() }
+        return accessToken
+    }
+
     // MARK: - Запросы с токеном
 
     /// GET с разбором JSON в нужный тип: `let bots: [Bot] = try await api.get("/api/bots")`.
@@ -65,6 +71,12 @@ final class APIClient {
             #endif
             throw APIError(message: "Не удалось прочитать ответ сервера")
         }
+    }
+
+    /// POST без тела с разбором ответа (проверки, команды без параметров).
+    func post<T: Decodable>(_ path: String) async throws -> T {
+        let data = try await send(path: path, method: "POST", authorized: true)
+        return try JSONDecoder.kandle.decode(T.self, from: data)
     }
 
     /// POST с JSON-телом; ответ не разбираем — важен только успех (иначе бросит APIError с текстом сервера).

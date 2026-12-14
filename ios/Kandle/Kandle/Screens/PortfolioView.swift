@@ -3,6 +3,7 @@ import SwiftUI
 struct PortfolioView: View {
     @Environment(Session.self) private var session
     @Environment(AppLock.self) private var lock
+    @Environment(LiveUpdates.self) private var live
 
     @State private var portfolio: Portfolio?
     @State private var error: String?
@@ -53,6 +54,7 @@ struct PortfolioView: View {
                 }
             }
             .refreshable { await load() }
+            .onChange(of: live.botsVersion) { Task { await load() } }
             .task { if portfolio == nil { await load() } }
             .loadState(isLoading: portfolio == nil && error == nil,
                        error: portfolio == nil ? error : nil) { await load() }

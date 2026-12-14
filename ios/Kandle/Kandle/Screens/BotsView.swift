@@ -2,10 +2,14 @@ import SwiftUI
 
 /// Список ботов как на сайте: вкладки по биржам, внутри — группы по стратегии.
 struct BotsView: View {
+    @Environment(LiveUpdates.self) private var live
     @State private var bots: [Bot]?
     @State private var error: String?
 
     @AppStorage("botsExchangeTab") private var tab: ExchangeTab = .all   // запоминается между запусками
+    /// Свёрнутые группы — имена через перевод строки (AppStorage не хранит Set)
+    @AppStorage("botsCollapsedGroups") private var collapsedRaw = ""
+    private var collapsed: Set<String> { Set(collapsedRaw.split(separator: "\n").map(String.init)) }
     @State private var search = ""
     @State private var status: StatusFilter = .all
     @State private var side: SideFilter = .all
@@ -20,27 +24,33 @@ struct BotsView: View {
 
                     Section {
                         VStack(spacing: 12) {
-                            if availableTabs(bots).count > 2 {
-                                Picker("Биржа", selection: $tab) {
-                                    ForEach(availableTabs(bots)) { Text($0.title).tag($0) }
-                                }
-                                .pickerStyle(.segmented)
+                            Picker("Биржа", selection: $tab) {
+                                ForEach(ExchangeTab.allCases) { Text($0.title).tag($0) }
                             }
-                            if search.isEmpty { TotalsCard(bots: inTab, tab: tab) }
+                            .pickerStyle(.segmented)
+                            if search.isEmpty { TotalsCard(bots: inTab, tab: tab, live: live) }
                         }
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
 
                     ForEach(BotGroup.make(from: shown)) { group in
+                        // при поиске группы раскрыты — иначе найденное спрячется
+                        let isOpen = !search.isEmpty || !collapsed.contains(group.name)
                         Section {
-                            ForEach(group.bots) { bot in
+                            if isOpen { ForEach(group.bots) { bot in
                                 NavigationLink(value: bot.id) {
-                                    BotRow(bot: bot, title: group.title(for: bot), showExchange: tab == .all)
+                                    BotRow(bot: bot, title: group.title(for: bot), showExchange: tab == .all,
+                                           openPnl: live.unrealizedPnl(of: bot))
                                 }
-                            }
+                            } }
                         } header: {
-                            GroupHeader(group: group)
+                            Button {
+                                toggle(group.name)
+                            } label: {
+                                GroupHeader(group: group, isOpen: isOpen, openPnl: group.bots.compactMap(live.unrealizedPnl).reduce(0, +))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -48,7 +58,11 @@ struct BotsView: View {
             .listSectionSpacing(.compact)
             .navigationTitle("Боты")
             .searchable(text: $search, prompt: "Монета или стратегия")
-            .toolbar { filterMenu }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { LiveBadge() }
+                filterMenu
+            }
+            .onChange(of: live.botsVersion) { Task { await load() } }   // вход / закрытие / трейлинг — перечитать
             .navigationDestination(for: Int.self) { id in
                 if let bot = bots?.first(where: { $0.id == id }) {
                     BotDetailView(bot: bot)
@@ -73,9 +87,15 @@ struct BotsView: View {
         }
     }
 
-    /// «Все» + только те биржи, где есть боты
-    private func availableTabs(_ bots: [Bot]) -> [ExchangeTab] {
-        ExchangeTab.allCases.filter { $0 == .all || bots.contains(where: $0.matches) }
+    private func toggle(_ group: String) {
+        var set = collapsed
+        if set.contains(group) { set.remove(group) } else { set.insert(group) }
+        withAnimation { collapsedRaw = set.sorted().joined(separator: "\n") }
+    }
+
+    private func setAll(collapsed: Bool) {
+        let names = BotGroup.make(from: (bots ?? []).filter { tab.matches($0) }).map(\.name)
+        withAnimation { collapsedRaw = collapsed ? names.joined(separator: "\n") : "" }
     }
 
     private var isFiltered: Bool { status != .all || side != .all }
@@ -91,6 +111,10 @@ struct BotsView: View {
                 }
                 Picker("Сортировка", selection: $sort) {
                     ForEach(SortOrder.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }
+                Section {
+                    Button("Свернуть все группы", systemImage: "rectangle.compress.vertical") { setAll(collapsed: true) }
+                    Button("Развернуть все", systemImage: "rectangle.expand.vertical") { setAll(collapsed: false) }
                 }
                 if isFiltered {
                     Button("Сбросить фильтры", systemImage: "xmark.circle", role: .destructive) {
@@ -116,8 +140,10 @@ struct BotsView: View {
 
     private func load() async {
         do {
-            bots = try await APIClient.shared.get("/api/bots/")   // слеш в конце обязателен, см. APIClient.send
+            let fresh: [Bot] = try await APIClient.shared.get("/api/bots/")   // слеш в конце обязателен, см. APIClient.send
+            bots = fresh
             error = nil
+            live.watch(fresh.filter { $0.open_position != nil }.map(\.symbol))   // живые цены — для открытых позиций
         } catch {
             self.error = error.localizedDescription
         }
@@ -127,7 +153,7 @@ struct BotsView: View {
 // MARK: - Вкладки и группы
 
 enum ExchangeTab: String, CaseIterable, Identifiable {
-    case all, paper, bybit, bitget, cryptorg
+    case all, cryptorg, bybit, bitget, paper   // порядок вкладок
     var id: Self { self }
 
     var title: String {
@@ -179,11 +205,17 @@ struct BotGroup: Identifiable {
 
 private struct GroupHeader: View {
     let group: BotGroup
+    let isOpen: Bool
+    let openPnl: Double
 
     var body: some View {
         let realized = group.bots.reduce(0) { $0 + $1.total_pnl }
         let inPosition = group.bots.filter { $0.open_position != nil }.count
         HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
             Text(group.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -194,12 +226,18 @@ private struct GroupHeader: View {
                     .foregroundStyle(.green)
             }
             Spacer(minLength: 8)
+            if inPosition > 0 {
+                Text(openPnl.signedUsdt)
+                    .foregroundStyle(openPnl.pnlColor.opacity(0.8))
+                    .monospacedDigit()
+            }
             Text(realized.signedUsdt)
                 .foregroundStyle(realized.pnlColor)
                 .monospacedDigit()
         }
         .font(.footnote.weight(.semibold))
         .textCase(nil)
+        .contentShape(.rect)   // нажимается вся строка заголовка, а не только текст
     }
 }
 
@@ -290,10 +328,11 @@ private enum SortOrder: String, CaseIterable, Identifiable {
 private struct TotalsCard: View {
     let bots: [Bot]
     let tab: ExchangeTab
+    let live: LiveUpdates
 
     var body: some View {
         let total = bots.reduce(0) { $0 + $1.total_pnl }
-        let open = bots.compactMap(\.open_position).reduce(0) { $0 + $1.unrealized_pnl }
+        let open = bots.compactMap(live.unrealizedPnl).reduce(0, +)
 
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
@@ -324,6 +363,7 @@ private struct BotRow: View {
     /// nil — показываем только монету (имя стратегии уже в заголовке группы)
     let title: String?
     let showExchange: Bool
+    let openPnl: Double?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -348,10 +388,12 @@ private struct BotRow: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 3) {
-                if let position = bot.open_position {
-                    Text(position.unrealized_pnl.signedUsdt)
+                if let openPnl {
+                    Text(openPnl.signedUsdt)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(position.unrealized_pnl.pnlColor)
+                        .foregroundStyle(openPnl.pnlColor)
+                        .contentTransition(.numericText(value: openPnl))
+                        .animation(.default, value: openPnl)
                 }
                 Text(bot.total_pnl.signedUsdt)
                     .font(.caption)

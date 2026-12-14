@@ -20,6 +20,20 @@ struct Bot: Decodable, Identifiable {
     let open_position: OpenPosition?
     let config: BotConfig?
     let limit_entry_price: Double?
+    // к какому счёту привязан: у каждой биржи своё поле
+    let account_id: Int?             // cryptorg
+    let bybit_account_id: Int?       // bybit
+    let exchange_account_id: Int?    // bitget
+
+    /// id счёта этого бота на его бирже (paper — нет счёта)
+    var accountRef: String? {
+        switch exchange {
+        case "bybit": bybit_account_id.map { "bybit-\($0)" }
+        case "bitget": exchange_account_id.map { "bitget-\($0)" }
+        case "cryptorg": account_id.map { "cryptorg-\($0)" }
+        default: nil
+        }
+    }
 
     var isPaper: Bool { exchange == "paper" }
     var isStraddle: Bool { config?.bot_type == "straddle" }
@@ -78,6 +92,36 @@ struct Trade: Decodable, Identifiable {
     let total_orders: Int
     let opened_at: Date
     let closed_at: Date
+}
+
+// MARK: - Счета бирж  (GET /api/terminal/accounts)
+
+struct TradingAccount: Decodable, Identifiable {
+    let account_id: Int
+    let name: String
+    let exchange: String       // bybit / bitget / cryptorg
+    let testnet: Bool
+    let warning: String?
+
+    var id: String { "\(exchange)-\(account_id)" }
+
+    enum CodingKeys: String, CodingKey {
+        case name, exchange, testnet, warning
+        case account_id = "id"
+    }
+}
+
+/// Ответ проверки ключа Cryptorg  (POST /api/accounts/{id}/check)
+struct AccountCheck: Decodable {
+    let ok: Bool
+    let error: String?
+    let read_only: Bool?
+    let positions: [CheckPosition]?
+
+    struct CheckPosition: Decodable {
+        let symbol: String
+        let side: String
+    }
 }
 
 // MARK: - Портфель  (GET /api/portfolio/exchanges)

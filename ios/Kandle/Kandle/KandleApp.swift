@@ -4,7 +4,12 @@ import SwiftUI
 struct KandleApp: App {
     @State private var session = Session()
     @State private var lock = AppLock()
+    @State private var live = LiveUpdates()
     @Environment(\.scenePhase) private var scenePhase
+
+    private var shouldBeLive: Bool {
+        session.state == .loggedIn && !lock.isLocked && scenePhase == .active
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -18,6 +23,11 @@ struct KandleApp: App {
                 }
                 .environment(session)
                 .environment(lock)
+                .environment(live)
+                // живой канал держим, только пока приложение открыто, вход выполнен и не заблокировано
+                .onChange(of: shouldBeLive, initial: true) { _, on in
+                    if on { live.start() } else { live.stop() }
+                }
                 .task {
                     await session.restore()
                     // сессия поднялась сама по cookie — пароль не вводили, значит спросить Face ID

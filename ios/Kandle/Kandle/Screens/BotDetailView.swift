@@ -4,6 +4,7 @@ import Charts
 struct BotDetailView: View {
     /// Бот приходит из списка; после действий и при «потяни вниз» перечитываем его с сервера.
     @State var bot: Bot
+    @Environment(LiveUpdates.self) private var live
 
     @State private var trades: [Trade]?
     @State private var error: String?
@@ -12,14 +13,15 @@ struct BotDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                HeaderCard(bot: bot)
+                HeaderCard(bot: bot, openPnl: live.unrealizedPnl(of: bot))
 
                 if bot.forward_test == nil {
                     BotControls(bot: bot) { await reload() }
                 }
 
                 if let position = bot.open_position {
-                    PositionCard(position: position, maxOrders: bot.config?.order_count)
+                    PositionCard(position: position, maxOrders: bot.config?.order_count,
+                                 price: live.prices[bot.symbol])
                 }
 
                 if let trades, trades.count >= 2 {
@@ -50,8 +52,13 @@ struct BotDetailView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(bot.symbol)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { LiveBadge() } }
         .refreshable { await reload() }
-        .task { if trades == nil { await loadTrades() } }
+        .task {
+            live.watch([bot.symbol])
+            if trades == nil { await loadTrades() }
+        }
+        .onChange(of: live.botsVersion) { Task { await reload() } }
     }
 
     private var tradesCard: some View {
@@ -110,6 +117,7 @@ struct BotDetailView: View {
 
 private struct HeaderCard: View {
     let bot: Bot
+    let openPnl: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -133,15 +141,17 @@ private struct HeaderCard: View {
                     HeroNumber(text: bot.total_pnl.signedUsdt, color: bot.total_pnl.pnlColor)
                 }
                 Spacer()
-                if let position = bot.open_position {
+                if let openPnl {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("Открыто")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(position.unrealized_pnl.signedUsdt)
+                        Text(openPnl.signedUsdt)
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(position.unrealized_pnl.pnlColor)
+                            .foregroundStyle(openPnl.pnlColor)
                             .monospacedDigit()
+                            .contentTransition(.numericText(value: openPnl))
+                            .animation(.default, value: openPnl)
                     }
                 }
             }
@@ -180,11 +190,13 @@ private struct StatusChip: View {
 private struct PositionCard: View {
     let position: OpenPosition
     let maxOrders: Int?
+    let price: Double?     // живая цена из WebSocket
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             CardTitle("Открытая позиция")
             MetricsGrid {
+                if let price { Metric(title: "Цена сейчас", value: price.price, color: .accentColor) }
                 if let avg = position.average_price { Metric(title: "Средняя", value: avg.price) }
                 if let last = position.last_order_price { Metric(title: "Посл. ордер", value: last.price) }
                 if let stop = position.current_sl { Metric(title: "Стоп", value: stop.price, color: .red) }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TradesView: View {
+    @Environment(LiveUpdates.self) private var live
     @State private var trades: [Trade]?
     @State private var error: String?
 
@@ -28,6 +29,7 @@ struct TradesView: View {
             .listSectionSpacing(.compact)
             .navigationTitle("Сделки")
             .refreshable { await load() }
+            .onChange(of: live.botsVersion) { Task { await load() } }   // закрылась позиция — новая сделка
             .task { if trades == nil { await load() } }
             .loadState(isLoading: trades == nil && error == nil,
                        error: trades == nil ? error : nil) { await load() }

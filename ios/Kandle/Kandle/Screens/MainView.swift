@@ -13,6 +13,9 @@ struct MainView: View {
             Tab("Сделки", systemImage: "list.bullet.rectangle") {
                 TradesView()
             }
+            Tab("Счета", systemImage: "building.columns") {
+                AccountsView()
+            }
         }
     }
 }
@@ -20,5 +23,7 @@ struct MainView: View {
 #Preview {
     MainView()
         .environment(Session(state: .loggedIn))
+        .environment(AppLock())
+        .environment(LiveUpdates())
         .preferredColorScheme(.dark)
 }
