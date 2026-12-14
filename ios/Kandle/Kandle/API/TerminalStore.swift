@@ -16,6 +16,8 @@ final class TerminalStore {
     /// Идёт действие (закрытие, отмена…) — кнопки блокируются, второй раз не нажать.
     private(set) var isWorking = false
     private(set) var isUnlocked = false
+    /// График открыт во весь экран: экран «Торговли» под ним считается скрытым, но поток и опрос нужны.
+    var chartFullscreen = false
 
     /// Выбранный счёт: «биржа-id», помним между запусками.
     var accountKey: String? = UserDefaults.standard.string(forKey: "terminalAccount") {
@@ -176,6 +178,24 @@ final class TerminalStore {
     /// и если первый на самом деле дошёл — биржа второй отклонит, а не откроет позицию дважды.
     func place(_ body: OrderBody) async -> String? {
         await perform("orders", body)
+    }
+
+    /// Перенести лимитный ордер на другую цену (Bybit, Bitget).
+    func amend(_ order: TerminalOrder, price: Double) async -> String? {
+        await perform("orders/\(order.order_id)/amend", TerminalBody.Amend(symbol: order.symbol, price: price))
+    }
+
+    // MARK: - История и журнал (по запросу, без опроса)
+
+    func history(days: Int) async throws -> TerminalHistory {
+        guard let path = basePath else { throw APIError(message: "Не выбран счёт") }
+        return try await api.get("\(path)/history?days=\(days)")
+    }
+
+    func journal() async throws -> [JournalEntry] {
+        guard let accountKey, let dash = accountKey.lastIndex(of: "-") else { return [] }
+        let exchange = accountKey[..<dash], id = accountKey[accountKey.index(after: dash)...]
+        return try await api.get("/api/terminal/journal?exchange=\(exchange)&account_id=\(id)&limit=100")
     }
 
     func cancel(_ order: TerminalOrder) async -> String? {

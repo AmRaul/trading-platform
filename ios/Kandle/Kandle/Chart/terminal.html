@@ -18,8 +18,9 @@
 // Swift вызывает setCandles(данные, палитра), updateBar(свеча), setLevels(уровни).
 // Сюда приходит тап: window.webkit.messageHandlers.tap.postMessage(цена) — приложение ставит её в лимит.
 //
-// Жесты: влево-вправо — листать, щипок — масштаб. Вверх-вниз график НЕ двигает:
-// график стоит на прокручиваемом экране, вертикальный свайп прокручивает экран.
+// Жесты: влево-вправо — листать, щипок — масштаб, протянуть шкалу цен — растянуть по вертикали.
+// Вверх-вниз график двигает только во весь экран (setVertical(true)): на экране терминала
+// вертикальный свайп прокручивает сам экран.
 
 const LC = LightweightCharts;
 let C = null;                    // цвета из приложения (ChartPalette в Palette.swift)
@@ -27,6 +28,12 @@ const TZ = -new Date().getTimezoneOffset() * 60;   // подписи време�
 const local = t => t + TZ;
 
 let chart = null, candles = null, lastBar = null, viewKey = '', priceLines = [];
+let VERT = false;   // двигать ли график пальцем вверх-вниз: да — во весь экран, нет — на экране терминала
+
+function setVertical(on) {
+  VERT = !!on;
+  if (chart) chart.applyOptions({ handleScroll: { vertTouchDrag: VERT } });
+}
 
 function post(name, value) {
   try { window.webkit.messageHandlers[name].postMessage(value); } catch (e) {}
@@ -47,7 +54,7 @@ function setCandles(data, palette) {
     timeScale: { timeVisible: true, secondsVisible: false, borderColor: C.border, rightOffset: 4 },
     rightPriceScale: { borderColor: C.border },
     crosshair: { mode: LC.CrosshairMode.Normal },
-    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: VERT },
     handleScale: { pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true },
     kineticScroll: { touch: true },
   });

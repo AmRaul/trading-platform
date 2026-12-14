@@ -209,5 +209,25 @@ candleFeed.handle(#"{"action":"snapshot","arg":{"instType":"USDT-FUTURES","chann
 candleFeed.publish()
 check(candleFeed.bar?.time == 1765702800 && candleFeed.bar?.close == 99.9, "Bitget: из снимка — последняя свеча")
 
+print("\nТерминал: журнал и история")
+let journalJSON = """
+[{"id": 2, "time": "2026-12-14T10:00:00.123456+00:00", "exchange": "bybit", "account_id": 2, "account_name": "осн",
+  "action": "close", "symbol": "SOLUSDT", "side": "LONG", "order_type": "market", "amount_usdt": null, "price": null,
+  "leverage": null, "stop_loss": null, "take_profit": null, "fraction": 0.5, "order_id": null, "success": true, "error": null, "qty": null},
+ {"id": 1, "time": "2026-12-14T09:00:00", "exchange": "bybit", "account_id": 2, "account_name": "осн",
+  "action": "place", "symbol": "SOLUSDT", "side": "LONG", "order_type": "limit", "amount_usdt": 100, "price": 180,
+  "leverage": 5, "stop_loss": 170, "take_profit": null, "fraction": null, "order_id": "x", "success": false,
+  "error": "insufficient balance", "qty": null}]
+"""
+let journal = try! JSONDecoder().decode([JournalEntry].self, from: Data(journalJSON.utf8))
+check(journal[0].title == "Закрытие 50%" && journal[1].title == "Ордер лимит · 100.00 $ ×5", "подписи действий")
+check(journal[0].date != nil && journal[1].date?.timeIntervalSince1970 == 1797238800, "время с долями секунды и без пояса (UTC)")
+let historyJSON = """
+{"days": 7, "closed": [{"symbol": "SOLUSDT", "side": "LONG", "qty": 1, "entry_price": 180, "exit_price": 190,
+ "value_usdt": 180, "pnl": 10, "leverage": "5", "closed_at_ms": 1797238800000}], "total_pnl": 10, "wins": 1, "count": 1}
+"""
+let hist = try! JSONDecoder().decode(TerminalHistory.self, from: Data(historyJSON.utf8))
+check(hist.closed.first?.pnl == 10 && hist.wins == 1, "история сделок разобрана")
+
 print(failures == 0 ? "\nВсе проверки прошли" : "\nНе прошло: \(failures)")
 exit(failures == 0 ? 0 : 1)

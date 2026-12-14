@@ -5,6 +5,7 @@ struct SymbolBar: View {
     let exchange: String
     @Environment(TerminalStore.self) private var terminal
     @State private var picking = false
+    @State private var screener = false
 
     var body: some View {
         @Bindable var terminal = terminal
@@ -16,6 +17,9 @@ struct SymbolBar: View {
                 }
             }
             .buttonStyle(.plain)
+            Button { screener = true } label: { Image(systemName: "flame") }
+                .buttonStyle(.borderless)
+                .padding(.leading, 6)
             Spacer()
             if let ticker = terminal.ticker {
                 VStack(alignment: .trailing, spacing: 0) {
@@ -38,6 +42,10 @@ struct SymbolBar: View {
             NavigationStack {
                 SymbolPicker(symbol: $terminal.symbol, taken: [], exchange: exchange == "bitget" ? "bitget" : "bybit")
             }
+        }
+        .sheet(isPresented: $screener) {
+            // скринер считает по Bybit; для счёта Bitget монета может там не торговаться — тогда не будет цены
+            ScreenerView { terminal.symbol = $0 }
         }
     }
 }

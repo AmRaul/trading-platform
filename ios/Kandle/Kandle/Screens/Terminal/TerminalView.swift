@@ -12,14 +12,14 @@ struct TerminalView: View {
     @Environment(TerminalStore.self) private var terminal
     @Environment(\.scenePhase) private var scenePhase
 
-    enum Section: String, CaseIterable { case positions = "Позиции", orders = "Ордера" }
+    enum Section: String, CaseIterable { case positions = "Позиции", orders = "Ордера", history = "История", journal = "Журнал" }
 
     @State private var section: Section = .positions
     @State private var isVisible = false
     @State private var errorText: String?
 
     /// Опрос счёта — только пока экран на виду, доступ открыт и приложение не свёрнуто.
-    private var shouldPoll: Bool { isVisible && terminal.isUnlocked && scenePhase == .active }
+    private var shouldPoll: Bool { (isVisible || terminal.chartFullscreen) && terminal.isUnlocked && scenePhase == .active }
 
     var body: some View {
         NavigationStack {
@@ -91,6 +91,8 @@ struct TerminalView: View {
                     switch section {
                     case .positions: positions(state, account: account)
                     case .orders: orders(state, account: account)
+                    case .history: HistoryList(accountKey: terminal.accountKey)
+                    case .journal: JournalList(accountKey: terminal.accountKey)
                     }
                 } else if terminal.error == nil {
                     ProgressView().padding(.top, 40)
@@ -104,7 +106,7 @@ struct TerminalView: View {
     }
 
     private func count(_ s: Section) -> String {
-        guard let state = terminal.state else { return "" }
+        guard let state = terminal.state, s == .positions || s == .orders else { return "" }
         let n = s == .positions ? state.positions.count : state.orders.count
         return n > 0 ? "· \(n)" : ""
     }
@@ -134,7 +136,8 @@ struct TerminalView: View {
                       icon: "list.bullet")
         }
         ForEach(state.orders) { order in
-            TerminalOrderCard(order: order, canCancel: account.caps.cancel, onError: { errorText = $0 })
+            TerminalOrderCard(order: order, canCancel: account.caps.cancel, canAmend: account.caps.amend,
+                              onError: { errorText = $0 })
         }
     }
 

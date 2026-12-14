@@ -304,3 +304,127 @@ struct OrderBody: Encodable, Equatable {
     let take_profit: Double?
     let client_id: String
 }
+
+// MARK: - История, журнал, скринер
+
+/// GET /api/terminal/{биржа}/{счёт}/history?days= — закрытые сделки счёта с биржи (и ручные, и ботов).
+struct TerminalHistory: Decodable {
+    let days: Int
+    let closed: [ClosedTrade]
+    let total_pnl: Double
+    let wins: Int
+    let count: Int
+
+    struct ClosedTrade: Decodable, Identifiable {
+        let symbol: String
+        let side: String
+        let qty: Double
+        let entry_price: Double
+        let exit_price: Double
+        let value_usdt: Double
+        let pnl: Double
+        let closed_at_ms: Int
+
+        var id: String { "\(symbol)-\(side)-\(closed_at_ms)-\(qty)" }
+        var closedAt: Date { Date(timeIntervalSince1970: Double(closed_at_ms) / 1000) }
+    }
+}
+
+/// GET /api/terminal/journal — что делали в терминале: каждое действие, удачное или нет.
+struct JournalEntry: Decodable, Identifiable {
+    let id: Int
+    let time: String?
+    let action: String           // place / cancel / amend / stops / close
+    let symbol: String?
+    let side: String?
+    let order_type: String?
+    let amount_usdt: Double?
+    let price: Double?
+    let leverage: Int?
+    let stop_loss: Double?
+    let take_profit: Double?
+    let fraction: Double?
+    let success: Bool
+    let error: String?
+
+    var date: Date? {
+        guard let time else { return nil }
+        // сервер отдаёт isoformat: с долями секунды или без, иногда без пояса (UTC)
+        let withZone = time.contains("+") || time.hasSuffix("Z") ? time : time + "Z"
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: withZone) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: withZone)
+    }
+
+    /// «Открыт рынком на 100 $ ×5», «Закрыта 50% лимитом», «SL/TP», «Отмена ордера»…
+    var title: String {
+        switch action {
+        case "place":
+            let type = order_type == "limit" ? "лимит" : "рынок"
+            let amount = amount_usdt.map { " · \(Self.money($0))" } ?? ""
+            let lev = leverage.map { " ×\($0)" } ?? ""
+            return "Ордер \(type)\(amount)\(lev)"
+        case "close":
+            let part = fraction.map { $0 >= 1 ? "целиком" : "\(Int(($0 * 100).rounded()))%" } ?? ""
+            return "Закрытие \(part)\(order_type == "limit" ? " лимитом" : "")"
+        case "stops": return "TP / SL"
+        case "cancel": return "Отмена ордера"
+        case "amend": return "Перенос ордера"
+        default: return action
+        }
+    }
+
+    private static func money(_ v: Double) -> String { String(format: "%.2f $", v) }
+}
+
+/// GET /api/terminal/screener — волатильные монеты топ-50 Bybit по обороту (кэш сервера 60 с).
+struct ScreenerReply: Decodable {
+    let rows: [Row]
+    let scanned_at_ms: Int?
+    let stale: Bool?
+    let error: String?
+
+    struct Row: Decodable, Identifiable {
+        let symbol: String
+        let last_price: Double?
+        let avg_candle_pct: Double?
+        let change_24h_pct: Double?
+        let range_pct: Double?
+        let vol_1h_pct: Double?
+        let turnover_24h: Double?
+        let funding_rate: Double?
+        let regime: String?
+
+        var id: String { symbol }
+    }
+
+    /// Режим монеты по объёму часа и месту в дневном диапазоне (app/domain/screener.py).
+    static func regimeTitle(_ regime: String?) -> String? {
+        switch regime {
+        case "PUMPING": "памп"
+        case "DUMPING": "слив"
+        case "TURNING": "разворот"
+        case "COOLING": "остывает"
+        default: nil
+        }
+    }
+
+    static func regimeHint(_ regime: String?) -> String? {
+        switch regime {
+        case "PUMPING": "объём часа ≥15% дня, цена у хая дня — лонг вдогонку опасен"
+        case "DUMPING": "объём часа ≥15% дня, цена у лоя дня — смотреть шорт"
+        case "TURNING": "объём часа ≥15% дня, цена в середине диапазона — ждать направления"
+        case "COOLING": "объём часа <5% дня — интерес ушёл"
+        default: nil
+        }
+    }
+}
+
+extension TerminalBody {
+    struct Amend: Encodable {
+        let symbol: String
+        let price: Double
+    }
+}

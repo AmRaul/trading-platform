@@ -204,10 +204,13 @@ struct TerminalPositionCard: View {
 struct TerminalOrderCard: View {
     let order: TerminalOrder
     let canCancel: Bool
+    let canAmend: Bool
     let onError: (String) -> Void
 
     @Environment(TerminalStore.self) private var terminal
     @State private var askCancel = false
+    @State private var askAmend = false
+    @State private var amendText = ""
     @State private var done = 0
 
     var body: some View {
@@ -230,6 +233,17 @@ struct TerminalOrderCard: View {
                     }
                 }
             }
+            // перенести можно обычную лимитку; стоп и тейк позиции правятся через «TP / SL»
+            if canAmend && order.type == "limit" && order.kind == nil {
+                Button {
+                    amendText = order.price?.plain ?? ""
+                    askAmend = true
+                } label: {
+                    Image(systemName: "pencil")
+                }
+                .buttonStyle(.glass)
+                .disabled(terminal.isWorking)
+            }
             if canCancel {
                 Button(role: .destructive) { askCancel = true } label: {
                     Image(systemName: "xmark")
@@ -250,6 +264,22 @@ struct TerminalOrderCard: View {
             Button("Не отменять", role: .cancel) {}
         } message: {
             Text("\(order.symbol) · \(order.title)\(order.price.map { " по \($0.price)" } ?? "")")
+        }
+        .alert("Перенести ордер", isPresented: $askAmend) {
+            TextField("Цена", text: $amendText)
+                .keyboardType(.decimalPad)
+            Button("Перенести") {
+                guard let price = PriceInput(amendText).value else {
+                    onError("Цена должна быть числом больше нуля")
+                    return
+                }
+                Task {
+                    if let error = await terminal.amend(order, price: price) { onError(error) } else { done += 1 }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("\(order.symbol) · \(order.title) сейчас по \(order.price?.price ?? "—"). Объём не меняется.")
         }
     }
 }
