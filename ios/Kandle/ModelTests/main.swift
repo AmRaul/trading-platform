@@ -84,5 +84,87 @@ check(risk.firstStopLoss == 0.5, "убыток на стопе 1-го ордер
 risk.botType = .dca; risk.stepPercent = 2; risk.dcaMultiplierPrice = 2
 check(risk.dcaDepthPercent == 2 + 4 + 8, "глубина сетки DCA: шаги растут ×2")
 
+print("\nТерминал: ответ /state")
+// как отдаёт сервер: позиция ручная (плечо строкой) и позиция бота (плечо числом — так бывает у ccxt)
+let stateJSON = """
+{"account": {"id": 2, "name": "осн", "exchange": "bybit", "testnet": false},
+ "balance": {"equity": 1012.5, "wallet": 1000, "available": 900.1, "unrealized_pnl": 12.5, "margin": 100},
+ "balance_error": null,
+ "positions": [
+  {"symbol": "SOLUSDT", "side": "LONG", "size": 0.5, "avg_price": 180, "mark_price": 189, "value_usdt": 94.5,
+   "unrealized_pnl": 4.5, "leverage": "5", "liq_price": null, "stop_loss": 175, "take_profit": null,
+   "opened_at_ms": 1765700000000, "bot": null},
+  {"symbol": "ARBUSDT", "side": "SHORT", "size": 100, "avg_price": 0.5, "mark_price": 0.45, "value_usdt": 45,
+   "unrealized_pnl": 5, "leverage": 3, "liq_price": 0.9, "stop_loss": null, "take_profit": null,
+   "opened_at_ms": null, "bot": {"bot_id": 42, "name": "Шорт альтов"}}],
+ "orders": [
+  {"order_id": "a1", "client_id": null, "symbol": "SOLUSDT", "side": "Sell", "position_side": "LONG", "type": "limit",
+   "price": 200, "qty": 0.5, "filled_qty": 0, "trigger_price": null, "reduce_only": true, "kind": null,
+   "stop_loss": null, "take_profit": null, "status": "New", "created_ms": 1765700000000},
+  {"order_id": "a2", "client_id": null, "symbol": "SOLUSDT", "side": "Sell", "position_side": "LONG", "type": "market",
+   "price": 0, "qty": 0.5, "filled_qty": 0, "trigger_price": 175, "reduce_only": true, "kind": "StopLoss",
+   "stop_loss": null, "take_profit": null, "status": "Untriggered", "created_ms": null}],
+ "orders_error": null, "bot_managed": [{"symbol": "ARBUSDT", "side": "SHORT", "bot_id": 42, "name": "Шорт альтов"}]}
+"""
+let state = try! JSONDecoder().decode(TerminalState.self, from: Data(stateJSON.utf8))
+check(state.positions.count == 2 && state.orders.count == 2, "позиции и ордера разобраны")
+check(state.positions[0].leverage == "5" && state.positions[1].leverage == "3", "плечо и строкой, и числом")
+check(state.positions[0].bot == nil && state.positions[1].bot?.bot_id == 42, "позиция бота помечена")
+check(abs(state.positions[0].movePercent - 5) < 1e-9 && abs(state.positions[1].movePercent - 10) < 1e-9,
+      "движение в % — со знаком стороны")
+check(state.orders[0].title == "Закрытие · Лимит" && state.orders[1].title == "Стоп-лосс", "названия ордеров")
+
+print("\nТерминал: SL/TP как на сервере")
+check(StopsRule.errors(isLong: true, mark: 100, stopLoss: 95, takeProfit: 110).isEmpty, "лонг: стоп ниже, тейк выше — ок")
+check(StopsRule.errors(isLong: true, mark: 100, stopLoss: 101, takeProfit: nil).count == 1, "лонг: стоп выше цены — ошибка")
+check(StopsRule.errors(isLong: false, mark: 100, stopLoss: 99, takeProfit: 101).count == 2, "шорт: всё наоборот")
+check(StopsRule.errors(isLong: true, mark: 100, stopLoss: nil, takeProfit: nil).isEmpty, "пустые поля — без ошибок")
+check(StopsRule.pnl(isLong: true, size: 0.5, avg: 180, at: 175) == -2.5, "лонг на стопе: 0.5 × (175 − 180)")
+check(abs(StopsRule.pnl(isLong: false, size: 100, avg: 0.5, at: 0.4) - 10) < 1e-9, "шорт на тейке: прибыль")
+
+print("\nТерминал: тела запросов")
+let closeBody = String(data: try! JSONEncoder().encode(TerminalBody.Close(symbol: "SOLUSDT", side: "LONG", fraction: 0.5, price: nil)), encoding: .utf8)!
+check(closeBody.contains("\"fraction\":0.5") && !closeBody.contains("price"), "закрытие по рынку — без цены")
+let stopsBody = String(data: try! JSONEncoder().encode(TerminalBody.Stops(symbol: "SOLUSDT", side: "LONG", stop_loss: 0, take_profit: nil)), encoding: .utf8)!
+check(stopsBody.contains("\"stop_loss\":0") && !stopsBody.contains("take_profit"), "снять стоп = 0, тейк не трогаем")
+
+print("\nТерминал: форма ордера (как validate_order на сервере)")
+check(state.bot(managing: "ARBUSDT", side: "SHORT")?.bot_id == 42 && state.bot(managing: "ARBUSDT", side: "LONG") == nil,
+      "сторона, которую ведёт бот, видна до отправки")
+var order = OrderDraft()
+check(order.problems(last: 100).contains("Укажите сумму"), "без суммы не отправить")
+order.amount = 100; order.leverage = 5
+check(order.problems(last: 100).isEmpty, "рыночный лонг на 100 $ — ок")
+check(order.problems(last: nil).contains("Нет цены монеты — подождите"), "без цены не отправить")
+check(order.margin == 20 && order.quantity(last: 100) == 1, "маржа = сумма / плечо, количество = сумма / цена")
+order.leverage = 21
+check(!order.problems(last: 100).isEmpty, "плечо больше 20 — ошибка")
+order.leverage = 5
+order.isLimit = true
+check(order.problems(last: 100).contains("Укажите цену лимитного ордера"), "лимит без цены — ошибка")
+order.priceText = "160"
+check(order.problems(last: 100).contains("Цена дальше 50% от рынка — проверьте цену"), "лимит дальше 50% — опечатка")
+order.priceText = "90,5"
+check(order.problems(last: 100).isEmpty && order.limitPrice.value == 90.5, "запятая в цене понимается")
+order.withStops = true; order.slText = "92"
+check(order.problems(last: 100).first == "Стоп лонга должен быть ниже цены ордера", "у лимита стоп сверяется с ценой ордера")
+order.slText = "85"; order.tpText = "abc"
+check(order.problems(last: 100) == ["Тейк: нужно число больше нуля"], "тейк не число — ошибка")
+order.tpText = ""
+check(abs((order.result(at: 85, last: 100) ?? 0) - 100 * (85 - 90.5) / 90.5) < 1e-9, "убыток на стопе от цены входа")
+order.withStops = false; order.slText = "99999"
+check(order.problems(last: 100).isEmpty, "выключенные TP/SL не мешают")
+check(OrderDraft.amount(percent: 0.5, available: 333.333, leverage: 3) == 499.99, "50% доступного × плечо, вниз до цента")
+check(OrderDraft().warnings(available: 10).isEmpty, "пустая форма без предупреждений")
+var big = OrderDraft(); big.amount = 1000; big.leverage = 2
+check(big.warnings(available: 100).count == 1, "маржа больше доступного — предупреждение")
+
+let marketBody = String(data: try! JSONEncoder().encode(OrderDraft(amount: 25.555, leverage: 3).body(symbol: "SOLUSDT", clientId: "id-1")), encoding: .utf8)!
+check(marketBody.contains("\"order_type\":\"market\"") && !marketBody.contains("price") && marketBody.contains("\"amount_usdt\":25.55")
+      && marketBody.contains("\"client_id\":\"id-1\"") && marketBody.contains("\"side\":\"LONG\""),
+      "рыночный ордер: без цены, сумма до цента, client_id на месте")
+let limitBody = order.body(symbol: "SOLUSDT", clientId: "x")
+check(limitBody.price == 90.5 && limitBody.stop_loss == nil, "лимит: цена есть, выключенные SL/TP не уходят")
+
 print(failures == 0 ? "\nВсе проверки прошли" : "\nНе прошло: \(failures)")
 exit(failures == 0 ? 0 : 1)

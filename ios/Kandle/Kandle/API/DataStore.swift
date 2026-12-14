@@ -87,7 +87,7 @@ final class DataStore {
         botsError = nil; accountsError = nil; portfolioError = nil
     }
 
-    private static func message(_ error: Error) -> String {
+    static func message(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }

@@ -10,6 +10,9 @@ struct MainView: View {
             Tab("Боты", systemImage: "cpu") {
                 BotsView()
             }
+            Tab("Торговля", systemImage: "arrow.left.arrow.right") {
+                TerminalView()
+            }
             Tab("Сделки", systemImage: "list.bullet.rectangle") {
                 TradesView()
             }
@@ -26,5 +29,6 @@ struct MainView: View {
         .environment(AppLock())
         .environment(LiveUpdates())
         .environment(DataStore())
+        .environment(TerminalStore())
         .preferredColorScheme(.dark)
 }

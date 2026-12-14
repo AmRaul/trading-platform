@@ -102,11 +102,14 @@ struct TradingAccount: Decodable, Identifiable {
     let exchange: String       // bybit / bitget / cryptorg
     let testnet: Bool
     let warning: String?
+    /// Что умеет биржа в терминале (у Cryptorg — только рынок и закрытие целиком).
+    let capabilities: TerminalCaps?
 
     var id: String { "\(exchange)-\(account_id)" }
+    var caps: TerminalCaps { capabilities ?? .none }
 
     enum CodingKeys: String, CodingKey {
-        case name, exchange, testnet, warning
+        case name, exchange, testnet, warning, capabilities
         case account_id = "id"
     }
 }

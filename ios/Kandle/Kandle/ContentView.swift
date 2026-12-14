@@ -27,4 +27,5 @@ struct ContentView: View {
         .environment(AppLock())
         .environment(LiveUpdates())
         .environment(DataStore())
+        .environment(TerminalStore())
 }

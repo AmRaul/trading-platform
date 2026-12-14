@@ -19,6 +19,11 @@ extension Double {
         return formatted(.number.precision(.significantDigits(1...max(digits + 2, 6))).grouping(.automatic))
     }
 
+    /// Цена для поля ввода: без пробелов-разделителей, точка — 187.42
+    var plain: String {
+        formatted(.number.precision(.significantDigits(1...10)).grouping(.never).locale(Locale(identifier: "en_US_POSIX")))
+    }
+
     /// Цвет прибыли / убытка
     var pnlColor: Color { self > 0 ? .profit : self < 0 ? .loss : .secondary }
 }

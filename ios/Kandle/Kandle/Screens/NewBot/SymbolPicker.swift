@@ -6,6 +6,8 @@ struct SymbolPicker: View {
     @Binding var symbol: String
     /// Монеты, на которых у этой стратегии уже есть бот, — помечаем, чтобы не сделать дубль.
     let taken: Set<String>
+    /// Чей список: bybit (боты, Cryptorg) или bitget.
+    var exchange = "bybit"
 
     @Environment(\.dismiss) private var dismiss
     @State private var symbols: [MarketSymbol]?
@@ -49,7 +51,7 @@ struct SymbolPicker: View {
 
     private func load() async {
         do {
-            symbols = try await SymbolCache.bybit()
+            symbols = try await (exchange == "bitget" ? SymbolCache.bitget() : SymbolCache.bybit())
             error = nil
         } catch {
             self.error = error.localizedDescription

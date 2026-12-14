@@ -1,0 +1,184 @@
+import Foundation
+import Observation
+
+/// Терминал ручной торговли: выбранный счёт, его баланс, позиции и ордера, действия над ними.
+///
+/// Обновление: пока экран «Торговля» открыт — опрос `/state` каждые 3 секунды и сразу после
+/// каждого действия. Ушли с экрана или свернули приложение — опрос останавливается.
+///
+/// Доступ: вход в «Торговлю» — через Face ID один раз; свернули приложение или вышли из аккаунта —
+/// спросит снова (`lockTrading()`).
+@Observable
+final class TerminalStore {
+    private(set) var state: TerminalState?
+    private(set) var error: String?
+    /// Идёт действие (закрытие, отмена…) — кнопки блокируются, второй раз не нажать.
+    private(set) var isWorking = false
+    private(set) var isUnlocked = false
+
+    /// Выбранный счёт: «биржа-id», помним между запусками.
+    var accountKey: String? = UserDefaults.standard.string(forKey: "terminalAccount") {
+        didSet {
+            guard accountKey != oldValue else { return }
+            UserDefaults.standard.set(accountKey, forKey: "terminalAccount")
+            state = nil
+            error = nil
+            ticker = nil   // у Bitget своя цена
+            Task {
+                async let price: Void = refreshTicker()
+                await refresh()
+                await price
+            }
+        }
+    }
+
+    /// Монета формы ордера — тоже помним.
+    var symbol: String = UserDefaults.standard.string(forKey: "terminalSymbol") ?? "BTCUSDT" {
+        didSet {
+            guard symbol != oldValue else { return }
+            UserDefaults.standard.set(symbol, forKey: "terminalSymbol")
+            ticker = nil
+            Task { await refreshTicker() }
+        }
+    }
+    /// Последняя цена монеты с биржи счёта.
+    private(set) var ticker: MarketTicker?
+
+    /// Биржа рыночных данных: у счёта Bitget — Bitget, иначе Bybit (Cryptorg торгует на Bybit).
+    var marketSource: String { accountKey?.hasPrefix("bitget-") == true ? "bitget" : "bybit" }
+
+    private var pollTask: Task<Void, Never>?
+    private var loadTask: Task<Void, Never>?
+    private let api = APIClient.shared
+
+    // MARK: - Доступ
+
+    func unlock() async {
+        guard !isUnlocked else { return }
+        isUnlocked = await AppLock.authenticate(reason: "Вход в торговлю")
+    }
+
+    /// Личность только что подтверждена Face ID при разблокировке приложения.
+    func grantAccess() { isUnlocked = true }
+
+    func lockTrading() {
+        isUnlocked = false
+        stopPolling()
+    }
+
+    func clear() {
+        lockTrading()
+        state = nil
+        error = nil
+    }
+
+    // MARK: - Опрос
+
+    func startPolling() {
+        guard pollTask == nil else { return }
+        pollTask = Task {
+            while !Task.isCancelled {
+                async let price: Void = refreshTicker()
+                await refresh()
+                await price
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    /// Счёт для запросов: выбранный, если он ещё есть, иначе первый.
+    func account(in accounts: [TradingAccount]) -> TradingAccount? {
+        accounts.first { $0.id == accountKey } ?? accounts.first
+    }
+
+    func refresh() async {
+        guard isUnlocked, let path = basePath else { return }
+        if let loadTask { return await loadTask.value }   // запрос уже идёт — не шлём второй
+        let key = accountKey
+        let task = Task {
+            do {
+                let new: TerminalState = try await api.get("\(path)/state")
+                guard key == accountKey else { return }   // пока ждали ответ, переключили счёт
+                state = new
+                error = nil
+            } catch {
+                guard key == accountKey else { return }
+                self.error = DataStore.message(error)
+            }
+        }
+        loadTask = task
+        await task.value
+        loadTask = nil
+    }
+
+    func refreshTicker() async {
+        guard isUnlocked else { return }
+        let symbol = self.symbol
+        // нет ответа — оставляем прошлую цену: форма покажет её, сервер всё равно сверит со своей
+        guard let new = try? await MarketTicker.fetch(symbol: symbol, source: marketSource),
+              symbol == self.symbol else { return }
+        ticker = new
+    }
+
+    private var basePath: String? {
+        guard let accountKey, let dash = accountKey.lastIndex(of: "-") else { return nil }
+        let exchange = accountKey[..<dash]
+        let id = accountKey[accountKey.index(after: dash)...]
+        return "/api/terminal/\(exchange)/\(id)"
+    }
+
+    // MARK: - Действия
+    // Каждое: блокируем кнопки → запрос → сразу перечитываем счёт. Ошибку возвращаем экрану.
+
+    /// Закрыть позицию: `fraction` — доля (1 = целиком), `price` — nil по рынку, иначе лимитом.
+    func close(_ position: TerminalPosition, fraction: Double, price: Double? = nil) async -> String? {
+        await perform("positions/close", TerminalBody.Close(symbol: position.symbol, side: position.side,
+                                                            fraction: fraction, price: price))
+    }
+
+    /// SL/TP позиции: nil — не менять, 0 — снять.
+    func setStops(_ position: TerminalPosition, stopLoss: Double?, takeProfit: Double?) async -> String? {
+        await perform("positions/stops", TerminalBody.Stops(symbol: position.symbol, side: position.side,
+                                                            stop_loss: stopLoss, take_profit: takeProfit))
+    }
+
+    /// Новый ордер. Тело собрано заранее, с client_id: повтор после ошибки сети уйдёт с тем же id,
+    /// и если первый на самом деле дошёл — биржа второй отклонит, а не откроет позицию дважды.
+    func place(_ body: OrderBody) async -> String? {
+        await perform("orders", body)
+    }
+
+    func cancel(_ order: TerminalOrder) async -> String? {
+        await perform("orders/\(order.order_id)/cancel", TerminalBody.Cancel(symbol: order.symbol))
+    }
+
+    /// Позицию ведёт бот — закрывает сам бот (та же команда, что «Закрыть позицию» на экране бота):
+    /// сделка попадает в историю бота, его состояние не расходится с биржей.
+    func closeViaBot(_ botId: Int) async -> String? {
+        await run { try await self.api.post("/api/trading/close", body: TerminalBody.BotClose(bot_id: botId)) }
+    }
+
+    private func perform(_ action: String, _ body: some Encodable) async -> String? {
+        guard let path = basePath else { return "Не выбран счёт" }
+        return await run { try await self.api.post("\(path)/\(action)", body: body) }
+    }
+
+    private func run(_ request: @escaping () async throws -> Void) async -> String? {
+        guard !isWorking else { return "Предыдущее действие ещё выполняется" }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await request()
+            await refresh()
+            return nil
+        } catch {
+            await refresh()   // часть могла выполниться — показать, что на бирже на самом деле
+            return DataStore.message(error)
+        }
+    }
+}
