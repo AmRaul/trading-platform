@@ -5,6 +5,7 @@ struct KandleApp: App {
     @State private var session = Session()
     @State private var lock = AppLock()
     @State private var live = LiveUpdates()
+    @State private var store = DataStore()
     @Environment(\.scenePhase) private var scenePhase
 
     private var shouldBeLive: Bool {
@@ -24,6 +25,11 @@ struct KandleApp: App {
                 .environment(session)
                 .environment(lock)
                 .environment(live)
+                .environment(store)
+                // событие бота из WebSocket — перечитать общие данные один раз для всех экранов
+                .onChange(of: live.botsVersion) { Task { await store.refreshAfterBotEvent() } }
+                // вышли из аккаунта — данные прошлого входа из памяти убрать
+                .onChange(of: session.state) { _, state in if state == .loggedOut { store.clear() } }
                 // живой канал держим, только пока приложение открыто, вход выполнен и не заблокировано
                 .onChange(of: shouldBeLive, initial: true) { _, on in
                     if on { live.start() } else { live.stop() }

@@ -3,15 +3,12 @@ import SwiftUI
 struct PortfolioView: View {
     @Environment(Session.self) private var session
     @Environment(AppLock.self) private var lock
-    @Environment(LiveUpdates.self) private var live
-
-    @State private var portfolio: Portfolio?
-    @State private var error: String?
+    @Environment(DataStore.self) private var store
 
     var body: some View {
         NavigationStack {
             List {
-                if let portfolio {
+                if let portfolio = store.portfolio {
                     Section {
                         TotalCard(summary: portfolio.summary,
                                   sources: MoneySource.from(portfolio.accounts))
@@ -53,20 +50,10 @@ struct PortfolioView: View {
                     Image(systemName: "person.crop.circle")
                 }
             }
-            .refreshable { await load() }
-            .onChange(of: live.botsVersion) { Task { await load() } }
-            .task { if portfolio == nil { await load() } }
-            .loadState(isLoading: portfolio == nil && error == nil,
-                       error: portfolio == nil ? error : nil) { await load() }
-        }
-    }
-
-    private func load() async {
-        do {
-            portfolio = try await APIClient.shared.get("/api/portfolio/exchanges")
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+            .refreshable { await store.loadPortfolio() }
+            .task { if store.portfolio == nil { await store.loadPortfolio() } }
+            .loadState(isLoading: store.portfolio == nil && store.portfolioError == nil,
+                       error: store.portfolio == nil ? store.portfolioError : nil) { await store.loadPortfolio() }
         }
     }
 }
@@ -79,7 +66,7 @@ private struct MoneySource: Identifiable {
     let amount: Double
     let color: Color
 
-    static let palette: [Color] = [.accentColor, .cyan, .green, .orange, .purple, .pink, .yellow, .mint]
+    static let palette = Brand.series
 
     static func from(_ accounts: [ExchangeAccount]) -> [MoneySource] {
         var parts: [(String, String, String, Double)] = []
@@ -169,7 +156,7 @@ private struct AccountSection: View {
             if let error = account.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.warning)
             } else {
                 // торговый счёт
                 if let balance = account.balance {
@@ -199,7 +186,7 @@ private struct AccountSection: View {
                 } else if let error = account.balance_error {
                     Label("Баланс: \(error)", systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.warning)
                 }
 
                 // Финансирование и Earn — раскрываются до списка монет

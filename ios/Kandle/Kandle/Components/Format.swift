@@ -20,7 +20,7 @@ extension Double {
     }
 
     /// Цвет прибыли / убытка
-    var pnlColor: Color { self > 0 ? .green : self < 0 ? .red : .secondary }
+    var pnlColor: Color { self > 0 ? .profit : self < 0 ? .loss : .secondary }
 }
 
 /// Плашка LONG / SHORT
@@ -38,9 +38,9 @@ struct SideBadge: View {
 
     private var color: Color {
         switch side {
-        case "LONG", "Buy": .green
-        case "SHORT", "Sell": .red
-        default: .orange
+        case "LONG", "Buy": .profit
+        case "SHORT", "Sell": .loss
+        default: .warning
         }
     }
 }
@@ -54,8 +54,8 @@ struct ExchangeBadge: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .foregroundStyle(exchange == "paper" ? .purple : .secondary)
-            .background((exchange == "paper" ? Color.purple : .gray).opacity(0.15), in: .capsule)
+            .foregroundStyle(exchange == "paper" ? .paper : .secondary)
+            .background((exchange == "paper" ? Color.paper : .inactive).opacity(0.15), in: .capsule)
     }
 }
 

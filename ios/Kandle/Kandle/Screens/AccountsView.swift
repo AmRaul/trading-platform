@@ -3,19 +3,15 @@ import SwiftUI
 /// Счета бирж (как Exchange Accounts на сайте): баланс, боты на счёте, предупреждения, проверка ключа.
 /// Подключение новых ключей — пока на сайте.
 struct AccountsView: View {
-    @Environment(LiveUpdates.self) private var live
-
-    @State private var accounts: [TradingAccount]?
-    @State private var balances: [String: ExchangeAccount] = [:]   // из портфеля, по id «биржа-номер»
-    @State private var bots: [Bot] = []
-    @State private var error: String?
+    @Environment(DataStore.self) private var store
 
     private let exchanges = [("cryptorg", "Cryptorg"), ("bybit", "Bybit"), ("bitget", "Bitget")]
 
     var body: some View {
         NavigationStack {
             List {
-                if let accounts {
+                if let accounts = store.accounts {
+                    let bots = store.bots ?? []
                     ForEach(exchanges, id: \.0) { key, title in
                         let list = accounts.filter { $0.exchange == key }
                         Section {
@@ -26,7 +22,7 @@ struct AccountsView: View {
                             }
                             ForEach(list) { account in
                                 AccountRow(account: account,
-                                           balance: balances[account.id],
+                                           balance: store.portfolio?.accounts.first { $0.id == account.id },
                                            bots: bots.filter { $0.accountRef == account.id })
                             }
                         } header: {
@@ -45,28 +41,19 @@ struct AccountsView: View {
             .listSectionSpacing(.compact)
             .navigationTitle("Счета")
             .refreshable { await load() }
-            .task { if accounts == nil { await load() } }
-            .onChange(of: live.botsVersion) { Task { await load() } }
-            .loadState(isLoading: accounts == nil && error == nil,
-                       error: accounts == nil ? error : nil) { await load() }
+            .task { if store.accounts == nil { await load() } }
+            .loadState(isLoading: store.accounts == nil && store.accountsError == nil,
+                       error: store.accounts == nil ? store.accountsError : nil) { await load() }
         }
     }
 
+    /// Счета, балансы (из портфеля) и боты — параллельно, в общее хранилище.
     private func load() async {
-        // три запроса параллельно: каждый `Task` стартует сразу, `.value` ждёт его результат
-        let accountsReq = Task { () async throws -> [TradingAccount] in try await APIClient.shared.get("/api/terminal/accounts") }
-        let portfolioReq = Task { () async throws -> Portfolio in try await APIClient.shared.get("/api/portfolio/exchanges") }
-        let botsReq = Task { () async throws -> [Bot] in try await APIClient.shared.get("/api/bots/") }
-        do {
-            accounts = try await accountsReq.value
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
-        if let portfolio = try? await portfolioReq.value {
-            balances = Dictionary(portfolio.accounts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        }
-        if let list = try? await botsReq.value { bots = list }
+        let portfolio = Task { await store.loadPortfolio() }
+        let bots = Task { await store.loadBots() }
+        await store.loadAccounts(force: true)
+        await portfolio.value
+        await bots.value
     }
 }
 
@@ -88,8 +75,8 @@ private struct AccountRow: View {
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .foregroundStyle(.orange)
-                        .background(.orange.opacity(0.15), in: .capsule)
+                        .foregroundStyle(.warning)
+                        .background(Color.warning.opacity(0.15), in: .capsule)
                 }
                 Spacer()
                 statusIcon
@@ -104,7 +91,7 @@ private struct AccountRow: View {
             if let warning = account.warning ?? balance?.error ?? balance?.balance_error {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.warning)
             }
 
             if account.exchange == "cryptorg" {
@@ -134,9 +121,9 @@ private struct AccountRow: View {
     @ViewBuilder
     private var statusIcon: some View {
         if account.warning != nil || balance?.ok == false {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.warning)
         } else if balance?.ok == true {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.profit)
         }
     }
 

@@ -67,12 +67,12 @@ struct BotControls: View {
         switch bot.state {
         case "IDLE":
             ActionButton(title: bot.isStraddle ? "Запустить сейчас" : "Войти сейчас",
-                         icon: "play.fill", color: .green, isWorking: isWorking) {
+                         icon: "play.fill", color: .profit, isWorking: isWorking) {
                 pending = .enterNow
             }
             if bot.config?.entry_signal != nil && !bot.isStraddle {
                 ActionButton(title: "Ждать сигнал · \(bot.config?.entryDescription ?? "")",
-                             icon: "waveform.path.ecg", color: .purple, isWorking: isWorking) {
+                             icon: "waveform.path.ecg", color: .awaitingSignal, isWorking: isWorking) {
                     pending = .waitSignal
                 }
             }
@@ -86,21 +86,21 @@ struct BotControls: View {
         case "SIGNAL":
             Label("Жду сигнал \(bot.config?.entryDescription ?? "")", systemImage: "waveform.path.ecg")
                 .font(.subheadline)
-                .foregroundStyle(.purple)
-            ActionButton(title: "Перестать ждать", icon: "xmark", color: .gray, isWorking: isWorking) {
+                .foregroundStyle(.awaitingSignal)
+            ActionButton(title: "Перестать ждать", icon: "xmark", color: .inactive, isWorking: isWorking) {
                 pending = .cancel
             }
 
         case "WAITING":
             Label("Жду цену \(bot.limit_entry_price?.price ?? "—")", systemImage: "clock")
                 .font(.subheadline)
-                .foregroundStyle(.yellow)
-            ActionButton(title: "Отменить лимит", icon: "xmark", color: .gray, isWorking: isWorking) {
+                .foregroundStyle(.awaitingPrice)
+            ActionButton(title: "Отменить лимит", icon: "xmark", color: .inactive, isWorking: isWorking) {
                 pending = .cancel
             }
 
         default:   // PYRAMIDING, STRADDLE — в позиции
-            ActionButton(title: "Закрыть позицию", icon: "stop.fill", color: .red, isWorking: isWorking) {
+            ActionButton(title: "Закрыть позицию", icon: "stop.fill", color: .loss, isWorking: isWorking) {
                 pending = .close
             }
         }

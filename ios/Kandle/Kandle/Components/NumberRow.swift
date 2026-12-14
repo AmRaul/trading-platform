@@ -21,7 +21,7 @@ struct NumberRow: View {
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
                     .frame(maxWidth: 100)
-                    .foregroundStyle(parsed(text) == nil ? .red : .primary)
+                    .foregroundStyle(parsed(text) == nil ? .danger : .primary)
                 if !suffix.isEmpty {
                     Text(suffix).foregroundStyle(.secondary)
                 }

@@ -21,8 +21,7 @@ struct PrimaryButtonStyle: ButtonStyle {
         .background {
             Capsule()
                 .fill(
-                    LinearGradient(colors: [Color(red: 0.25, green: 0.55, blue: 1.0),
-                                            Color(red: 0.15, green: 0.35, blue: 0.95)],
+                    LinearGradient(colors: Brand.buttonGradient,
                                    startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
                 // тонкий блик сверху — кнопка выглядит объёмной

@@ -13,7 +13,7 @@ struct LockView: View {
             VStack(spacing: 28) {
                 CandlesLogo(height: 56)
                 Text("kandle")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
 
                 Button {
                     Task { await lock.unlock() }

@@ -15,7 +15,7 @@ struct CandlesLogo: View {
         HStack(alignment: .bottom, spacing: height * 0.14) {
             ForEach(candles.indices, id: \.self) { i in
                 let c = candles[i]
-                let color: Color = c.up ? .green : .red
+                let color: Color = c.up ? .profit : .loss
                 ZStack(alignment: .bottom) {
                     // тень (фитиль)
                     Capsule()
@@ -31,7 +31,7 @@ struct CandlesLogo: View {
                 .frame(height: height, alignment: .bottom)
             }
         }
-        .shadow(color: .green.opacity(0.35), radius: 12)
+        .shadow(color: Color.profit.opacity(0.35), radius: 12)
     }
 }
 

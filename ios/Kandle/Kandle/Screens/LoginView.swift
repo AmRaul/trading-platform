@@ -21,7 +21,7 @@ struct LoginView: View {
                 VStack(spacing: 16) {
                     CandlesLogo(height: 64)
                     Text("kandle")
-                        .font(.system(size: 40, weight: .bold, design: .rounded))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
                     Text("Боты, позиции и портфель")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -44,7 +44,7 @@ struct LoginView: View {
                 if let errorText {
                     Label(errorText, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(.danger)
                         .padding(.top, 12)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -98,11 +98,7 @@ private struct Background: View {
                 [0, 0.5], [0.6, 0.4], [1, 0.5],
                 [0, 1], [0.5, 1], [1, 1],
             ],
-            colors: [
-                .black, Color(red: 0.05, green: 0.10, blue: 0.25), .black,
-                Color(red: 0.03, green: 0.06, blue: 0.14), Color(red: 0.08, green: 0.16, blue: 0.40), .black,
-                .black, Color(red: 0.02, green: 0.14, blue: 0.10), .black,
-            ]
+            colors: Brand.loginMesh
         )
         .ignoresSafeArea()
     }

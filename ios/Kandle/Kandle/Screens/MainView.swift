@@ -25,5 +25,6 @@ struct MainView: View {
         .environment(Session(state: .loggedIn))
         .environment(AppLock())
         .environment(LiveUpdates())
+        .environment(DataStore())
         .preferredColorScheme(.dark)
 }

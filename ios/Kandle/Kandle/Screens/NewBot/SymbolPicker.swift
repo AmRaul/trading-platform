@@ -94,8 +94,8 @@ private struct SymbolRow: View {
                         Text("уже есть")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 5).padding(.vertical, 1)
-                            .foregroundStyle(.orange)
-                            .background(.orange.opacity(0.15), in: .capsule)
+                            .foregroundStyle(.warning)
+                            .background(Color.warning.opacity(0.15), in: .capsule)
                     }
                 }
                 if let t = item.turnover_24h {
@@ -113,7 +113,7 @@ private struct SymbolRow: View {
                     Text(String(format: "%+.2f%%", ch))
                         .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(ch >= 0 ? .green : .red)
+                        .foregroundStyle(ch >= 0 ? .profit : .loss)
                 }
             }
             if isSelected {

@@ -6,9 +6,9 @@ struct LiveBadge: View {
 
     var body: some View {
         let (color, text): (Color, String) = switch live.status {
-        case .online: (.green, "live")
-        case .connecting: (.orange, "…")
-        case .offline: (.gray, "офлайн")
+        case .online: (.profit, "live")
+        case .connecting: (.warning, "…")
+        case .offline: (.inactive, "офлайн")
         }
         HStack(spacing: 5) {
             Circle()

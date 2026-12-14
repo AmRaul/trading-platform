@@ -7,8 +7,7 @@ struct NewBotView: View {
     let onCreated: (Bot) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var bots: [TemplateBot]?
-    @State private var error: String?
+    @Environment(DataStore.self) private var store
     @State private var search = ""
 
     var body: some View {
@@ -16,7 +15,7 @@ struct NewBotView: View {
             List {
                 Section {
                     NavigationLink {
-                        BotFormView(draft: BotDraft(), existing: bots ?? [], onCreated: onCreated)
+                        BotFormView(draft: BotDraft(), onCreated: onCreated)
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -29,11 +28,11 @@ struct NewBotView: View {
                     }
                 }
 
-                if let bots {
+                if store.bots != nil {
                     Section {
-                        ForEach(templates(bots)) { t in
+                        ForEach(templates(store.templates)) { t in
                             NavigationLink {
-                                BotFormView(draft: BotDraft(template: t.bot), existing: bots, onCreated: onCreated)
+                                BotFormView(draft: BotDraft(template: t.bot), onCreated: onCreated)
                             } label: {
                                 TemplateRow(template: t)
                             }
@@ -53,8 +52,9 @@ struct NewBotView: View {
                     Button("Отмена") { dismiss() }
                 }
             }
-            .task { if bots == nil { await load() } }
-            .loadState(isLoading: bots == nil && error == nil, error: bots == nil ? error : nil) { await load() }
+            .task { await store.loadBots() }    // свежий список: шаблон — последний бот стратегии
+            .loadState(isLoading: store.bots == nil && store.botsError == nil,
+                       error: store.bots == nil ? store.botsError : nil) { await store.loadBots() }
         }
     }
 
@@ -74,15 +74,6 @@ struct NewBotView: View {
         }
         .filter { q.isEmpty || $0.bot.strategy.lowercased().contains(q) }
         .sorted { $0.count > $1.count }
-    }
-
-    private func load() async {
-        do {
-            bots = try await APIClient.shared.get("/api/bots/")
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }
 

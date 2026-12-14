@@ -9,24 +9,21 @@ import SwiftUI
 /// - бот создаётся выключенным: торговать начнёт только после «Войти» / «Ждать сигнал» на его экране.
 struct BotFormView: View {
     @State var draft: BotDraft
-    /// Все боты — чтобы предупредить о дубле и пометить занятые монеты в списке.
-    let existing: [TemplateBot]
     let onCreated: (Bot) -> Void
 
     @Environment(AppLock.self) private var lock
-    @State private var accounts: [TradingAccount] = []
+    @Environment(DataStore.self) private var store
     @State private var bitgetSymbols: Set<String>?
     @State private var confirming = false
     @State private var isWorking = false
     @State private var errorText: String?
-    @State private var showDetails = false
 
     var body: some View {
         Form {
             mainSection
-            sizeSection
-            if draft.botType == .straddle { straddleSection } else { exitSection }
-            if draft.botType != .straddle { signalSection }
+            SizeSection(draft: $draft)
+            if draft.botType == .straddle { StraddleSection(draft: $draft) } else { ExitSection(draft: $draft) }
+            if draft.botType != .straddle { SignalSection(draft: $draft) }
             riskSection
         }
         .navigationTitle(draft.templateName ?? "С нуля")
@@ -122,157 +119,6 @@ struct BotFormView: View {
         }
     }
 
-    // MARK: - Объём и сетка
-
-    private var sizeSection: some View {
-        Section("Объём и сетка") {
-            NumberRow(title: "Вход", value: $draft.entrySize, suffix: "USDT")
-            Stepper(value: $draft.leverage, in: 1...125) {
-                LabeledContent("Плечо", value: "×\(draft.leverage)")
-            }
-            Stepper(value: $draft.orderCount, in: 1...10) {
-                LabeledContent(draft.botType == .straddle ? "Ордеров рабочей стороны" : "Ордеров (со входом)",
-                               value: "\(draft.orderCount)")
-            }
-            NumberRow(title: draft.botType == .dca ? "Шаг усреднения" : "Шаг добора", value: $draft.stepPercent, suffix: "%")
-            if draft.botType == .dca {
-                NumberRow(title: "Множитель объёма", value: $draft.dcaMultiplier, suffix: "×")
-                NumberRow(title: "Множитель шага", value: $draft.dcaMultiplierPrice, suffix: "×")
-            } else {
-                NumberRow(title: "Множитель добора", value: $draft.pyramidingMultiplier, suffix: "×")
-            }
-        }
-    }
-
-    // MARK: - Выход
-
-    private var exitSection: some View {
-        Section {
-            Toggle("Стоп на первых ордерах", isOn: $draft.slEnabled)
-            if draft.slEnabled {
-                NumberRow(title: "Стоп", value: $draft.slInitial, suffix: "%")
-            }
-            NumberRow(title: "Тейк-профит", value: $draft.tpPercent, suffix: "%")
-            Toggle("Трейлинг-стоп", isOn: $draft.useTrailing)
-            if draft.useTrailing {
-                NumberRow(title: "Трейлинг", value: $draft.trailingPercent, suffix: "%")
-            }
-            if draft.botType == .pyramiding {
-                DisclosureGroup("Безубыток и стоп после доборов", isExpanded: $showDetails) {
-                    Toggle("Безубыток на 2-м ордере", isOn: $draft.slBreakevenOnOrder2)
-                    NumberRow(title: "Безубыток +", value: $draft.slBreakevenPlus, suffix: "%")
-                    NumberRow(title: "Стоп после 3-го ордера", value: $draft.slAfterOrder3, suffix: "%")
-                }
-            }
-            Toggle("Цикл (перезапуск после закрытия)", isOn: $draft.cycle)
-        } header: {
-            Text("Выход")
-        } footer: {
-            if draft.botType == .pyramiding {
-                Text("Стоп защищает 1–2 ордер. Безубыток, стоп после 3-го и трейлинг работают отдельно.")
-            }
-        }
-    }
-
-    private var straddleSection: some View {
-        Section {
-            NumberRow(title: "Тейк-профит", value: $draft.tpPercent, suffix: "%")
-            NumberRow(title: "Трейлинг", value: $draft.trailingPercent, suffix: "%")
-            Stepper(value: $draft.phase2AfterSteps, in: 1...10) {
-                LabeledContent("Фаза 2 через", value: "\(draft.phase2AfterSteps) шаг.")
-            }
-            NumberRow(title: "Стоп доборов", value: $draft.addStopSteps, suffix: "шага")
-            Toggle("Стоп по времени", isOn: $draft.timeStopEnabled)
-            if draft.timeStopEnabled {
-                NumberRow(title: "Нет фазы 2 за", value: $draft.timeStopMinutes.asDouble, suffix: "мин", integer: true)
-            }
-            Stepper(value: $draft.maxRearms, in: 0...10) {
-                LabeledContent("Перевзводов", value: "\(draft.maxRearms)")
-            }
-            Toggle("Цикл (перезапуск после закрытия)", isOn: $draft.cycle)
-        } header: {
-            Text("Straddle")
-        } footer: {
-            Text("Тейк 100% — без тейка. Фаза 2: минусовая сторона закрывается, дальше трейлинг. Стоп доборов: 1 — в точке запуска.")
-        }
-    }
-
-    // MARK: - Вход по сигналу
-
-    private var signalSection: some View {
-        Section {
-            Toggle("Вход по сигналу", isOn: $draft.signalEnabled)
-            if draft.signalEnabled {
-                Picker("Сигнал", selection: $draft.signalType) {
-                    ForEach(BotDraft.SignalType.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Таймфрейм", selection: $draft.timeframe) {
-                    ForEach(BotDraft.signalTimeframes, id: \.self) { Text(Labels.timeframe($0)).tag($0) }
-                }
-
-                switch draft.signalType {
-                case .mrc:
-                    Stepper(value: $draft.entryBand, in: 1...3) {
-                        LabeledContent("Полоса MRC", value: "\(draft.entryBand)")
-                    }
-                case .supertrend:
-                    NumberRow(title: "Период ST", value: $draft.stPeriod.asDouble, integer: true)
-                    NumberRow(title: "Множитель ST", value: $draft.stMult)
-                case .donchian:
-                    NumberRow(title: "Канал входа", value: $draft.donchianEntryDays.asDouble, suffix: "дн.", integer: true)
-                    Picker("Выход", selection: $draft.donchianExitMode) {
-                        Text("Канал").tag("channel")
-                        Text("EMA дневок").tag("ema")
-                    }
-                    .pickerStyle(.segmented)
-                    if draft.donchianExitMode == "ema" {
-                        NumberRow(title: "EMA выхода", value: $draft.exitEmaPeriod.asDouble, suffix: "дн.", integer: true)
-                    } else {
-                        NumberRow(title: "Канал выхода", value: $draft.donchianExitDays.asDouble, suffix: "дн.", integer: true)
-                    }
-                    Toggle("Стоп от ATR и размер из риска", isOn: $draft.atrStopEnabled)
-                    if draft.atrStopEnabled {
-                        NumberRow(title: "Стоп", value: $draft.atrStopMult, suffix: "ATR")
-                        NumberRow(title: "Период ATR", value: $draft.atrPeriod.asDouble, suffix: "дн.", integer: true)
-                        NumberRow(title: "Риск на сделку", value: $draft.riskPerTrade, suffix: "USDT")
-                    }
-                }
-
-                if draft.signalType != .donchian {
-                    Toggle("Фильтр тренда EMA", isOn: $draft.trendEnabled)
-                    if draft.trendEnabled {
-                        NumberRow(title: "EMA", value: $draft.trendPeriod.asDouble, integer: true)
-                        Picker("ТФ тренда", selection: $draft.trendTimeframe) {
-                            ForEach(BotDraft.trendTimeframes, id: \.self) { Text(Labels.timeframe($0)).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        Toggle("Быстрая EMA по направлению", isOn: $draft.trendFastEnabled)
-                        if draft.trendFastEnabled {
-                            NumberRow(title: "Быстрая EMA", value: $draft.trendFast.asDouble, integer: true)
-                        }
-                    }
-                }
-            }
-        } header: {
-            Text("Вход")
-        } footer: {
-            Text(signalNote)
-        }
-    }
-
-    private var signalNote: String {
-        guard draft.signalEnabled else { return "Без сигнала бот входит по кнопке «Войти» или по лимитной цене." }
-        let tf = Labels.timeframe(draft.timeframe)
-        let dir = draft.side == "LONG" ? "выше" : "ниже"
-        let trend = draft.trendEnabled ? ", только когда цена \(dir) EMA\(draft.trendPeriod) на \(Labels.timeframe(draft.trendTimeframe))" : ""
-        return switch draft.signalType {
-        case .mrc: "Вход, когда закрытие \(tf) в полосе MRC \(draft.entryBand)\(trend)."
-        case .supertrend: "Вход на развороте Supertrend \(draft.stPeriod)/\(draft.stMult.formatted()) на \(tf) в сторону сделки\(trend)."
-        case .donchian: "Вход на пробое \(draft.donchianEntryDays)-дневного канала, проверка на закрытии \(tf)."
-        }
-    }
-
     // MARK: - Итог риска
 
     private var riskSection: some View {
@@ -287,7 +133,7 @@ struct BotFormView: View {
             LabeledContent("Маржа при ×\(draft.leverage)", value: draft.maxMargin.usdt)
             if let loss = draft.firstStopLoss {
                 LabeledContent("Убыток на стопе 1-го ордера") {
-                    Text("−\(loss.usdt)").foregroundStyle(.red)
+                    Text("−\(loss.usdt)").foregroundStyle(.loss)
                 }
             }
             if draft.botType == .dca {
@@ -297,12 +143,12 @@ struct BotFormView: View {
             ForEach(allWarnings, id: \.self) { w in
                 Label(w, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.warning)
             }
             ForEach(draft.problems, id: \.self) { p in
                 Label(p, systemImage: "xmark.octagon.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.danger)
             }
         } header: {
             Text("Итог")
@@ -314,7 +160,7 @@ struct BotFormView: View {
     /// Предупреждения черновика + то, что видно только здесь: дубль и монета, которой нет на Bitget.
     private var allWarnings: [String] {
         var out = draft.warnings
-        if let twin = existing.first(where: { $0.symbol == draft.symbol && $0.exchange == draft.exchange.rawValue
+        if let twin = store.templates.first(where: { $0.symbol == draft.symbol && $0.exchange == draft.exchange.rawValue
                                                && $0.strategy == draft.strategy.trimmingCharacters(in: .whitespaces) }) {
             out.insert("Такой бот уже есть: «\(twin.name)»", at: 0)
         }
@@ -384,19 +230,17 @@ struct BotFormView: View {
     // MARK: - Данные
 
     private var accountsForExchange: [TradingAccount] {
-        accounts.filter { $0.exchange == draft.exchange.rawValue }
+        (store.accounts ?? []).filter { $0.exchange == draft.exchange.rawValue }
     }
 
     private var takenSymbols: Set<String> {
         let strategy = draft.strategy.trimmingCharacters(in: .whitespaces)
-        return Set(existing.filter { $0.strategy == strategy && $0.exchange == draft.exchange.rawValue }.map(\.symbol))
+        return Set(store.templates.filter { $0.strategy == strategy && $0.exchange == draft.exchange.rawValue }.map(\.symbol))
     }
 
     private func loadAccounts() async {
-        if accounts.isEmpty, let list: [TradingAccount] = try? await APIClient.shared.get("/api/terminal/accounts") {
-            accounts = list
-        }
-        guard !accounts.isEmpty else { return }    // не загрузились — счёт шаблона не трогаем
+        await store.loadAccounts()
+        guard store.accounts != nil else { return }    // не загрузились — счёт шаблона не трогаем
         // счёт шаблона мог быть удалён — тогда берём первый
         if let id = draft.accountId, !accountsForExchange.contains(where: { $0.account_id == id }) {
             draft.accountId = nil

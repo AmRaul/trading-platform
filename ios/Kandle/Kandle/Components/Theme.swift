@@ -30,7 +30,7 @@ struct HeroNumber: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 28, weight: .bold, design: .rounded))
+            .font(.system(.title, design: .rounded, weight: .bold))   // 28 pt, растёт вместе с размером текста в настройках
             .foregroundStyle(color)
             .monospacedDigit()
             .contentTransition(.numericText())
