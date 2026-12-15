@@ -39,8 +39,8 @@ export default function ConnectExchange({ accounts, onClose, onChanged }: {
         <ol className="text-[11px] text-gray-400 list-decimal pl-4 space-y-0.5">
           <li>Bitget → профиль → API Management → Create API → «System-generated».</li>
           <li>Придумайте passphrase (пароль ключа) — он нужен здесь.</li>
-          <li>Права: Futures — «Read» и «Trade» (Orders, Holdings). <b className="text-amber-400">Вывод (Withdraw) не включать.</b></li>
-          <li>IP-привязку можно включить: адрес сервера kandle спросите у администратора.</li>
+          <li>Права: Futures — «Read» и «Trade» (Orders, Holdings). <b className="text-amber-400">Вывод (Withdraw) не включать</b> — ключ с выводом сервер не примет.</li>
+          <li><b className="text-amber-400">Привязка к IP обязательна</b>: укажите IP сервера kandle (он будет в ошибке, если не указать).</li>
         </ol>
         {(['name', 'api_key', 'api_secret', 'passphrase'] as const).map(k => (
           <label key={k} className="block space-y-1">

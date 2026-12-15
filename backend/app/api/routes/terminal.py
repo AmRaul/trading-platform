@@ -42,6 +42,7 @@ from app.models.bybit_account import BybitAccount
 from app.models.cryptorg_account import CryptorgAccount
 from app.models.exchange_account import ExchangeAccount
 from app.services.cryptorg import get_cryptorg_client
+from app.application.key_check import bitget_key_refusal, refuse
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -207,18 +208,23 @@ class ExchangeAccountIn(BaseModel):
 @router.post("/accounts")
 async def add_account(body: ExchangeAccountIn, db: AsyncSession = Depends(get_db),
                       current_user: User = Depends(get_current_user)):
-    """Подключить счёт Bitget: ключ проверяется запросом баланса, хранится зашифрованным."""
+    """Подключить счёт Bitget: ключ проверяется запросом баланса и правами (без вывода, с IP), хранится зашифрованным."""
     if body.exchange not in CCXT_EXCHANGES:
         raise HTTPException(status_code=400, detail="через эту форму подключается только Bitget")
     probe = BitgetTerminalAdapter(body.api_key.strip(), body.api_secret.strip(), body.passphrase.strip())
+    refusal = None
     try:
-        check = await asyncio.wait_for(probe.check_key(), 30)
-    except asyncio.TimeoutError:
-        check = {"ok": False, "error": "Bitget не ответил"}
+        try:
+            check = await asyncio.wait_for(probe.check_key(), 30)
+        except asyncio.TimeoutError:
+            check = {"ok": False, "error": "Bitget не ответил"}
+        if check["ok"]:  # права: без вывода, торговый ключ — с привязкой к IP
+            refusal = await bitget_key_refusal(probe)
     finally:
         await probe.aclose()
     if not check["ok"]:
         raise HTTPException(status_code=400, detail=f"ключ не работает: {check.get('error')}")
+    refuse(refusal)
     acc = ExchangeAccount(user_id=current_user.id, exchange=body.exchange, name=body.name.strip(),
                           api_key=encrypt(body.api_key.strip()), api_secret=encrypt(body.api_secret.strip()),
                           passphrase=encrypt(body.passphrase.strip()))

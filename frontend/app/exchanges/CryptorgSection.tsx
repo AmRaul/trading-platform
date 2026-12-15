@@ -81,6 +81,8 @@ export default function CryptorgSection() {
   };
 
   const closeModal = () => {
+    createMutation.reset();
+    updateMutation.reset();
     setShowModal(false);
     setEditAccount(null);
     setForm(emptyForm);
@@ -100,6 +102,7 @@ export default function CryptorgSection() {
   };
 
   const isPending = createMutation.isPending || updateMutation.isPending;
+  const saveError = createMutation.error ?? updateMutation.error;
 
   return (
     <div>
@@ -248,6 +251,10 @@ export default function CryptorgSection() {
                   className="w-full bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500"
                 />
               </div>
+              <p className="text-xs text-gray-400">
+                Ключ без права вывода; если у него есть право торговли — с привязкой к IP сервера kandle.
+              </p>
+              {saveError && <p className="text-sm text-red-400">{apiErrorText(saveError, 'Не удалось сохранить')}</p>}
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"

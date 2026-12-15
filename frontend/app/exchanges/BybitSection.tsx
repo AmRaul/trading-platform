@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { bybitAccountsApi } from '@/lib/api';
+import { apiErrorText } from '@/lib/types';
 import { Plus, Trash2, Pencil, Key } from 'lucide-react';
 
 interface BybitAccount {
@@ -67,6 +68,8 @@ export default function BybitSection() {
   };
 
   const closeModal = () => {
+    createMutation.reset();
+    updateMutation.reset();
     setShowModal(false);
     setEditAccount(null);
     setForm(emptyForm);
@@ -85,6 +88,7 @@ export default function BybitSection() {
   };
 
   const isPending = createMutation.isPending || updateMutation.isPending;
+  const saveError = createMutation.error ?? updateMutation.error;
 
   return (
     <div>
@@ -209,6 +213,10 @@ export default function BybitSection() {
                 />
                 Testnet (для проверки перед реальными деньгами)
               </label>
+              <p className="text-xs text-gray-400">
+                Ключ: только торговля, <b>без вывода средств</b>, с привязкой к IP сервера kandle — другие ключи сервер не примет.
+              </p>
+              {saveError && <p className="text-sm text-red-400">{apiErrorText(saveError, 'Не удалось сохранить')}</p>}
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
