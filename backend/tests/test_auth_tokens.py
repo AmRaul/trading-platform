@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import Response
-from jose import jwt
+import jwt
 from starlette.requests import Request
 
 from app.api import deps

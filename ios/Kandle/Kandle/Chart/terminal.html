@@ -72,9 +72,28 @@ function setCandles(data, palette) {
     if (price !== null && price > 0) post('tap', price);
   });
 
+  drawIndicators(data.indicators || []);
+
   if (saved) chart.timeScale().setVisibleLogicalRange(saved);
   else chart.timeScale().setVisibleLogicalRange({ from: bars.length - 60, to: bars.length + 4 });
   if (pendingLevels) { setLevels(pendingLevels); }
+}
+
+/// Индикаторы с сервера: ценовые — поверх свечей, остальные (RSI, ATR) — каждый на своей панели снизу.
+const FALLBACK = ['#60a5fa', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#fb923c'];
+function drawIndicators(lines) {
+  const panes = Array.from(new Set(lines.map(l => l.pane).filter(p => p !== 'price')));
+  lines.forEach((l, i) => {
+    const pane = l.pane === 'price' ? 0 : panes.indexOf(l.pane) + 1;
+    chart.addSeries(LC.LineSeries, {
+      color: l.color || FALLBACK[i % FALLBACK.length], lineWidth: 1,
+      lineStyle: l.key.endsWith(':upband1') || l.key.endsWith(':loband1') ? LC.LineStyle.Dotted : LC.LineStyle.Solid,
+      priceLineVisible: false, lastValueVisible: pane > 0, crosshairMarkerVisible: false,
+      title: pane > 0 ? l.name : '',
+      ...(pane > 0 ? { priceFormat: { type: 'price', precision: 2, minMove: 0.01 } } : {}),
+    }, pane).setData(l.points.map(p => ({ time: local(p.time), value: p.value })));
+  });
+  chart.panes().forEach((p, i) => { if (i > 0) p.setHeight(70); });
 }
 
 /// Текущая свеча из потока биржи: та же — обновить, новая — добавить

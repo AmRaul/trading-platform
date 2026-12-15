@@ -30,6 +30,33 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # Известные уязвимости в зависимостях. Не входит в needs сборки: красный крестик на PR виден,
+  # но срочную правку ботов не держит. Исключения — только уязвимости без исправленной версии.
+  audit:
+    name: Audit · dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pip-audit
+      - name: pip-audit
+        # orjson (тянет ccxt): PYSEC-2026-4403..4406 — исправления нет; убрать, когда выйдет
+        run: |
+          for r in backend/requirements.txt services/*/requirements.txt; do
+            echo "== $r"
+            pip-audit -r "$r" --progress-spinner off \
+              --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+              --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 || fail=1
+          done
+          exit ${fail:-0}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: npm audit
+        run: cd frontend && npm audit --omit=dev --audit-level=high
+
   test-backend:
     name: Tests · backend
     runs-on: ubuntu-latest
