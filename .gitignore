@@ -59,3 +59,8 @@ services/backtester/research/*.csv
 
 # кэш компилятора TypeScript — меняется при каждой сборке
 *.tsbuildinfo
+
+# Xcode
+xcuserdata/
+DerivedData/
+*.xcuserstate

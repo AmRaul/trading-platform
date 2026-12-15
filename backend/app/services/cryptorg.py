@@ -190,10 +190,9 @@ class CryptorgClient:
 
 
 def get_cryptorg_client(credential=None) -> "CryptorgClient":
+    """Клиент счёта Cryptorg. Без счёта — общий адрес из настроек сервера (CRYPTORG_WEBHOOK_URL):
+    его можно давать только ботам владельца платформы (executor_factory это проверяет)."""
     if credential is not None:
         return CryptorgClient(webhook_url=decrypt(credential.webhook_url))
     return CryptorgClient()
 
-
-# Global instance (fallback for single-user mode)
-cryptorg_client = CryptorgClient()
