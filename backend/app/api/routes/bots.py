@@ -8,8 +8,7 @@ from app.models.cryptorg_account import CryptorgAccount
 from app.models.bybit_account import BybitAccount
 from app.models.exchange_account import ExchangeAccount
 from app.schemas.bot import BotCreate, BotUpdate, BotResponse, OpenPositionData
-from app.api.deps import get_current_user
-from app.services.cryptorg import cryptorg_client
+from app.api.deps import get_current_user, is_admin
 from app.core.redis import get_position_state
 
 router = APIRouter()
@@ -113,22 +112,6 @@ async def get_bots(
     return response
 
 
-@router.get("/cryptorg")
-async def get_cryptorg_bots(
-    current_user: User = Depends(get_current_user)
-):
-    """Get all bots from Cryptorg API"""
-    bots = await cryptorg_client.get_all_bots()
-
-    if bots is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to fetch bots from Cryptorg API"
-        )
-
-    return bots
-
-
 @router.get("/{bot_id}", response_model=BotResponse)
 async def get_bot(
     bot_id: int,
@@ -184,6 +167,14 @@ async def validate_bot_accounts(
         raise HTTPException(status_code=400, detail="exchange=bybit requires bybit_account_id")
     if exchange == "bitget" and exchange_account_id is None:
         raise HTTPException(status_code=400, detail="exchange=bitget requires exchange_account_id")
+    require_cryptorg_account(user, exchange, account_id)
+
+
+def require_cryptorg_account(user: User, exchange: str, account_id: Optional[int]) -> None:
+    """Бот Cryptorg без своего счёта торгует через общий адрес из настроек сервера — счёт
+    владельца платформы. Это можно только самому владельцу (админу)."""
+    if exchange == "cryptorg" and account_id is None and not is_admin(user):
+        raise HTTPException(status_code=400, detail="Для Cryptorg выберите свой счёт Cryptorg")
 
 
 async def _check_bitget_account(db: AsyncSession, user: User, account_id: int) -> None:
@@ -305,6 +296,7 @@ async def update_bot(
         raise HTTPException(status_code=400, detail="exchange=bybit requires bybit_account_id")
     if bot.exchange == "bitget" and bot.exchange_account_id is None:
         raise HTTPException(status_code=400, detail="exchange=bitget requires exchange_account_id")
+    require_cryptorg_account(current_user, bot.exchange, bot.account_id)
 
     await db.commit()
     await db.refresh(bot)

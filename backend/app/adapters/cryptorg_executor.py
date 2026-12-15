@@ -3,7 +3,7 @@ import logging
 import time
 from typing import Awaitable, Callable, Dict, Optional, Protocol, Tuple
 
-from app.services.cryptorg import CryptorgClient, cryptorg_client
+from app.services.cryptorg import CryptorgClient
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,9 @@ class CryptorgExecutorAdapter:
         confirm_timeout: float = CONFIRM_TIMEOUT_SEC,
         poll: float = CONFIRM_POLL_SEC,
     ):
-        self._client = client or cryptorg_client
+        if client is None:
+            raise ValueError("CryptorgExecutorAdapter: нужен клиент счёта (get_cryptorg_client)")
+        self._client = client
         self._reader = reader
         self._sleep = sleep
         self._timeout = confirm_timeout

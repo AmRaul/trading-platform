@@ -21,7 +21,9 @@ EXCHANGES = ("bybit", "bitget")
 BYBIT = "https://api.bybit.com"
 BITGET = "https://api.bitget.com"
 
-_cache: Dict[str, Dict] = {ex: {"instruments": None, "inst_at": 0.0, "tickers": None, "tick_at": 0.0} for ex in EXCHANGES}
+_cache: Dict[str, Dict] = {ex: {"instruments": None, "inst_at": 0.0, "tickers": None, "tick_at": 0.0,
+                                "inst_fail_at": 0.0} for ex in EXCHANGES}
+LISTED_RETRY_SEC = 60
 _locks: Dict[str, asyncio.Lock] = {ex: asyncio.Lock() for ex in EXCHANGES}
 
 
@@ -139,3 +141,20 @@ async def symbols(exchange: str) -> Dict:
     if c["instruments"] is None:
         return {"exchange": exchange, "symbols": [], "stale": True, "error": "биржа не отдала список монет"}
     return {"exchange": exchange, "symbols": merge(c["instruments"], c["tickers"] or {}), "stale": stale}
+
+
+async def listed(exchange: str) -> Optional[set]:
+    """Монеты биржи в торговле (без цен) — проверить, что символ настоящий.
+    None — список узнать не удалось (биржа не ответила); повтор не чаще LISTED_RETRY_SEC."""
+    c = _cache[exchange]
+    async with _locks[exchange]:
+        now = time.time()
+        stale = c["instruments"] is None or now - c["inst_at"] > INSTRUMENTS_TTL_SEC
+        if stale and now - c["inst_fail_at"] > LISTED_RETRY_SEC:
+            try:
+                async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SEC) as client:
+                    c["instruments"], c["inst_at"] = await FETCH[exchange][0](client), time.time()
+            except Exception as e:
+                logger.warning("[symbols] %s: %s", exchange, e)
+                c["inst_fail_at"] = now
+    return set(c["instruments"]) if c["instruments"] is not None else None

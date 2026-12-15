@@ -105,6 +105,9 @@ class ConnectionManager:
         for conn in await _send_all(mine, message):
             self.disconnect(conn)
 
+    def price_subscription_count(self, websocket: WebSocket) -> int:
+        return sum(1 for subs in self.price_subscribers.values() if websocket in subs)
+
     def subscribe_to_price(self, symbol: str, websocket: WebSocket):
         if symbol not in self.price_subscribers:
             self.price_subscribers[symbol] = set()

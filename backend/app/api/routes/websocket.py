@@ -5,6 +5,8 @@ from app.core.database import AsyncSessionLocal
 from app.api.deps import user_from_access_token
 import asyncio
 import logging
+import re
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +14,30 @@ router = APIRouter()
 
 AUTH_TIMEOUT_SEC = 10
 UNAUTHORIZED = 4401  # клиент: обновить access-токен и переподключиться
+
+# Подписка на цену запускает поток монеты — тот же, из которого цены получают боты.
+# Только настоящие монеты Bybit и не больше MAX_PRICE_SUBS на подключение: иначе одно
+# подключение может завалить поток цен мусором и замедлить ботов.
+MAX_PRICE_SUBS = 30
+SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,25}USDT$")
+
+
+async def price_symbol(raw, websocket) -> Optional[str]:
+    """Символ для подписки или None (не монета / не торгуется на Bybit / лимит подписок)."""
+    if not isinstance(raw, str):
+        return None
+    symbol = raw.strip().upper()
+    if not SYMBOL_RE.match(symbol):
+        return None
+    if websocket in manager.price_subscribers.get(symbol, ()):
+        return symbol  # уже подписан
+    if manager.price_subscription_count(websocket) >= MAX_PRICE_SUBS:
+        return None
+    from app.application.market_symbols import listed
+    known = await listed("bybit")
+    if known is not None and symbol not in known:
+        return None
+    return symbol  # список монет недоступен — хватает проверки формата и лимита
 
 
 async def authenticate(websocket: WebSocket):
@@ -46,7 +72,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
             if message_type == "subscribe_price":
                 # Subscribe to price updates for a symbol
-                symbol = data.get("symbol")
+                symbol = await price_symbol(data.get("symbol"), websocket)
                 if symbol:
                     manager.subscribe_to_price(symbol, websocket)
                     await price_stream_manager.start_price_stream(symbol)

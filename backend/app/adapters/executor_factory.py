@@ -8,7 +8,7 @@ from app.adapters.bybit_executor import BybitExecutorAdapter
 from app.adapters.cryptorg_executor import CryptorgExecutorAdapter
 from app.adapters.paper_executor import PaperExecutorAdapter
 from app.core.encryption import decrypt
-from app.models import Bot
+from app.models import Bot, User
 from app.models.bybit_account import BybitAccount
 from app.models.cryptorg_account import CryptorgAccount
 from app.models.exchange_account import ExchangeAccount
@@ -52,7 +52,17 @@ async def build_executor(bot: Bot, db: AsyncSession) -> ExchangeExecutor:
     if bot.account_id:
         result = await db.execute(select(CryptorgAccount).where(CryptorgAccount.id == bot.account_id))
         account = result.scalar_one_or_none()
+    if account is None and not await _owned_by_admin(bot, db):
+        # общий адрес Cryptorg из настроек сервера (CRYPTORG_WEBHOOK_URL) — счёт владельца платформы:
+        # бот другого пользователя без своего счёта торговал бы чужими деньгами
+        raise ValueError(f"Bot {bot.id} has exchange=cryptorg but no account of its owner")
     return CryptorgExecutorAdapter(get_cryptorg_client(account), reader=cryptorg_reader(account))
+
+
+async def _owned_by_admin(bot: Bot, db: AsyncSession) -> bool:
+    from app.api.deps import is_admin
+    owner = await db.get(User, bot.user_id) if bot.user_id else None
+    return owner is not None and is_admin(owner)
 
 
 def cryptorg_reader(account: Optional[CryptorgAccount]) -> Optional[BybitExecutorAdapter]:
