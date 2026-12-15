@@ -92,8 +92,12 @@ final class APIClient {
 
     /// POST с JSON-телом; ответ не разбираем — важен только успех (иначе бросит APIError с текстом сервера).
     func post(_ path: String, body: some Encodable) async throws {
-        let data = try JSONEncoder().encode(body)
-        _ = try await send(path: path, method: "POST", body: data, authorized: true)
+        try await post(path, json: try JSONEncoder().encode(body))
+    }
+
+    /// POST с уже готовым JSON.
+    func post(_ path: String, json: Data) async throws {
+        _ = try await send(path: path, method: "POST", body: json, authorized: true)
     }
 
     // MARK: - Низкий уровень

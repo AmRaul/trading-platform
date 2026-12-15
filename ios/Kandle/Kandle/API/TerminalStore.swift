@@ -205,15 +205,23 @@ final class TerminalStore {
     /// Позицию ведёт бот — закрывает сам бот (та же команда, что «Закрыть позицию» на экране бота):
     /// сделка попадает в историю бота, его состояние не расходится с биржей.
     func closeViaBot(_ botId: Int) async -> String? {
-        await run { try await self.api.post("/api/trading/close", body: TerminalBody.BotClose(bot_id: botId)) }
+        await send("/api/trading/close", TerminalBody.BotClose(bot_id: botId))
     }
 
     private func perform(_ action: String, _ body: some Encodable) async -> String? {
         guard let path = basePath else { return "Не выбран счёт" }
-        return await run { try await self.api.post("\(path)/\(action)", body: body) }
+        return await send("\(path)/\(action)", body)
     }
 
-    private func run(_ request: @escaping () async throws -> Void) async -> String? {
+    /// Тело кодируем сразу, здесь: в запрос уходят уже готовые байты (Data),
+    /// и Swift не нужно проверять, можно ли кодировать тип в другом потоке.
+    private func send(_ path: String, _ body: some Encodable) async -> String? {
+        let json: Data
+        do { json = try JSONEncoder().encode(body) } catch { return error.localizedDescription }
+        return await run { try await self.api.post(path, json: json) }
+    }
+
+    private func run(_ request: @escaping @MainActor () async throws -> Void) async -> String? {
         guard !isWorking else { return "Предыдущее действие ещё выполняется" }
         isWorking = true
         defer { isWorking = false }
