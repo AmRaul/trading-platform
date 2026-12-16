@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { wsClient } from '@/lib/websocket';
 import { Minus, MousePointer2, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
@@ -108,11 +109,27 @@ function Terminal() {
     queryFn: async () => (await terminalApi.candles({ symbol, timeframe: tf, bars: 1000, indicators: indSpec, source })).data,
     refetchInterval: 60_000, refetchOnWindowFocus: false, retry: 1,
   });
+  // Личный поток биржи: пока жив, изменения счёта приходят сразу (account_changed), а опрос —
+  // только запасной путь раз в 30 с. Нет потока (Cryptorg без ключа чтения, обрыв) — опрос раз в 5 с.
+  const [liveAccount, setLiveAccount] = useState<string | null>(null);   // счёт, чей поток сейчас жив
+  const streamLive = liveAccount === accKey;
   const stateQ = useQuery({
     queryKey: ['terminal-state', accKey],
     queryFn: async () => (await terminalApi.state(ref!)).data,
-    enabled: ref !== null, refetchInterval: 5000, retry: 1,
+    enabled: ref !== null, refetchInterval: streamLive ? 30_000 : 5000, retry: 1,
   });
+  useEffect(() => {
+    if (!ref) return;
+    const mine = (d: any) => d.exchange === ref.exchange && d.account_id === ref.id;
+    const offChanged = wsClient.subscribe('account_changed', (d) => {
+      if (mine(d)) qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
+    });
+    const offStatus = wsClient.subscribe('account_stream', (d) => { if (mine(d)) setLiveAccount(d.live ? accKey : null); });
+    const offClosed = wsClient.subscribe('__closed', () => setLiveAccount(null));
+    const unwatch = wsClient.watchAccount(ref.exchange, ref.id);
+    return () => { unwatch(); offChanged(); offStatus(); offClosed(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ref?.exchange, ref?.id]);
   const state = stateQ.data;
   const refreshState = () => {
     qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });

@@ -152,3 +152,12 @@ def make_mock_db(bot, position=None):
 
     db.execute = execute_side_effect
     return db
+
+
+@pytest.fixture(autouse=True)
+def _fresh_terminal_state_cache():
+    """Кэш /state живёт в модуле — один тест не должен видеть счёт другого."""
+    from app.application import terminal_state_cache
+    terminal_state_cache.reset()
+    yield
+    terminal_state_cache.reset()

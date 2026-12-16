@@ -34,6 +34,64 @@ def test_login_limiter_blocks_after_ten_failures_per_ip_and_login():
     login_limiter.reset()
 
 
+def test_register_limit_per_ip():
+    login_limiter.reset()
+    for i in range(login_limiter.REGISTER_MAX):
+        assert login_limiter.register_retry_after("1.1.1.1", now=1000 + i) is None
+        login_limiter.register_attempt("1.1.1.1", now=1000 + i)
+    assert login_limiter.register_retry_after("1.1.1.1", now=1010) > 0
+    assert login_limiter.register_retry_after("2.2.2.2", now=1010) is None  # другой IP
+    assert login_limiter.register_retry_after("1.1.1.1", now=1000 + login_limiter.REGISTER_WINDOW_SEC + 10) is None
+    login_limiter.reset()
+
+
+def _register_request(ip="3.3.3.3"):
+    from starlette.requests import Request
+    return Request({"type": "http", "headers": [(b"x-real-ip", ip.encode())], "client": (ip, 1)})
+
+
+def _db_with(pending: int, existing=None):
+    count, found = MagicMock(), MagicMock()
+    found.scalar_one_or_none.return_value = existing
+    count.scalar_one.return_value = pending
+    db = MagicMock()
+    db.execute = AsyncMock(side_effect=[found, count])
+    db.commit = AsyncMock()
+    return db
+
+
+@pytest.mark.asyncio
+async def test_register_closed_when_too_many_pending(monkeypatch):
+    from fastapi import Response
+    from app.api.routes import auth
+    from app.schemas.auth import UserCreate
+    monkeypatch.setattr(deps.settings, "ADMIN_USERNAME", "raul")
+    login_limiter.reset()
+    with pytest.raises(HTTPException) as e:
+        await auth.register(UserCreate(username="spam1", password="Str0ng#Pass"), _register_request(),
+                            Response(), _db_with(auth.MAX_PENDING))
+    assert e.value.status_code == 429 and "много заявок" in e.value.detail
+    login_limiter.reset()
+
+
+@pytest.mark.asyncio
+async def test_register_blocked_after_limit_from_one_ip(monkeypatch):
+    from fastapi import Response
+    from app.api.routes import auth
+    from app.schemas.auth import UserCreate
+    monkeypatch.setattr(deps.settings, "ADMIN_USERNAME", "raul")
+    login_limiter.reset()
+    for _ in range(login_limiter.REGISTER_MAX):
+        login_limiter.register_attempt("4.4.4.4")
+    db = _db_with(0)
+    with pytest.raises(HTTPException) as e:
+        await auth.register(UserCreate(username="spam2", password="Str0ng#Pass"), _register_request("4.4.4.4"),
+                            Response(), db)
+    assert e.value.status_code == 429
+    db.execute.assert_not_called()   # до базы и bcrypt не дошло
+    login_limiter.reset()
+
+
 def test_password_change_requires_strong_password():
     from app.schemas.auth import PasswordChange
     assert PasswordChange(old_password="x", new_password="Str0ng#Pass").new_password == "Str0ng#Pass"

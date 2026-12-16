@@ -37,3 +37,31 @@ def succeeded(ip: str, username: str) -> None:
 
 def reset() -> None:
     _failures.clear()
+    _registrations.clear()
+
+
+# ---------- регистрация ----------
+# Заявки ждут одобрения админа, но каждая — строка в базе, хеш bcrypt (нагрузка на CPU)
+# и сообщение админу в Telegram. С одного IP — не больше REGISTER_MAX за REGISTER_WINDOW_SEC.
+
+REGISTER_MAX = 5
+REGISTER_WINDOW_SEC = 60 * 60
+
+_registrations: Dict[str, List[float]] = {}
+
+
+def register_retry_after(ip: str, now: Optional[float] = None) -> Optional[int]:
+    """Сколько секунд ждать до следующей попытки регистрации с этого IP; None — можно."""
+    now = now or time.time()
+    hits = [t for t in _registrations.get(ip, []) if now - t < REGISTER_WINDOW_SEC]
+    if hits:
+        _registrations[ip] = hits
+    else:
+        _registrations.pop(ip, None)
+    if len(hits) < REGISTER_MAX:
+        return None
+    return int(REGISTER_WINDOW_SEC - (now - hits[0])) + 1
+
+
+def register_attempt(ip: str, now: Optional[float] = None) -> None:
+    _registrations.setdefault(ip, []).append(now or time.time())

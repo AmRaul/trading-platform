@@ -3,9 +3,10 @@ import Observation
 
 /// Терминал ручной торговли: выбранный счёт, его баланс, позиции и ордера, действия над ними.
 ///
-/// Обновление: пока экран «Торговля» открыт — опрос `/state` каждые 3 секунды и сразу после
-/// каждого действия; цена и стакан — WebSocket биржи (`MarketFeed`). Ушли с экрана или свернули
-/// приложение — и опрос, и поток останавливаются.
+/// Обновление: пока экран «Торговля» открыт — `/state` сразу после каждого действия и по сигналу
+/// сервера (`account_changed`: личный поток биржи сообщил об изменении счёта). Пока этот поток жив,
+/// опрос — запасной, раз в 30 с; нет потока — каждые 3 с. Цена и стакан — WebSocket биржи (`MarketFeed`).
+/// Ушли с экрана или свернули приложение — и опрос, и поток останавливаются.
 ///
 /// Доступ: вход в «Торговлю» — через Face ID один раз; свернули приложение или вышли из аккаунта —
 /// спросит снова (`lockTrading()`).
@@ -18,6 +19,9 @@ final class TerminalStore {
     private(set) var isUnlocked = false
     /// График открыт во весь экран: экран «Торговли» под ним считается скрытым, но поток и опрос нужны.
     var chartFullscreen = false
+    /// Личный поток биржи по счёту жив (сообщает `LiveUpdates`) — опрос редкий.
+    var streamLive = false
+    private var lastStateAt = Date.distantPast
 
     /// Выбранный счёт: «биржа-id», помним между запусками.
     var accountKey: String? = UserDefaults.standard.string(forKey: "terminalAccount") {
@@ -105,7 +109,8 @@ final class TerminalStore {
         pollTask = Task {
             while !Task.isCancelled {
                 async let price: Void = refreshTicker()
-                await refresh()
+                // изменения счёта приходят сигналом сервера; опрос — запасной путь
+                if !streamLive || Date().timeIntervalSince(lastStateAt) >= 30 { await refresh() }
                 await price
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -133,6 +138,7 @@ final class TerminalStore {
                 guard key == accountKey else { return }   // пока ждали ответ, переключили счёт
                 state = new
                 error = nil
+                lastStateAt = Date()
             } catch {
                 guard key == accountKey else { return }
                 self.error = DataStore.message(error)

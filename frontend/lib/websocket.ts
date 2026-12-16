@@ -19,6 +19,8 @@ class WebSocketClient {
   // to before it dropped.
   private subscribedSymbols: Set<string> = new Set();
   private subscribedBotIds: Set<number> = new Set();
+  // счета, открытые в терминале: сервер держит личный поток биржи и шлёт account_changed
+  private watchedAccounts: Map<string, { exchange: string; account_id: number }> = new Map();
   private wanted = false;      // connect() вызван и disconnect() — нет
   private connecting = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +86,8 @@ class WebSocketClient {
 
     this.ws.onclose = (event) => {
       this.ws = null;
+      // сокета нет — событий счёта не будет, пока не переподключимся
+      this.handlers.get('__closed')?.forEach((h) => h({ type: '__closed' }));
       if (!this.wanted) return;
       if (event.code === UNAUTHORIZED) {
         setAccessToken(null);  // следующий connect() возьмёт новый через refresh
@@ -101,6 +105,7 @@ class WebSocketClient {
   private resubscribeAll() {
     this.subscribedSymbols.forEach((symbol) => this.rawSend({ type: 'subscribe_price', symbol }));
     this.subscribedBotIds.forEach((bot_id) => this.rawSend({ type: 'subscribe_bot', bot_id }));
+    this.watchedAccounts.forEach((a) => this.rawSend({ type: 'watch_account', ...a }));
   }
 
   private rawSend(data: any) {
@@ -136,6 +141,17 @@ class WebSocketClient {
   subscribeToPrice(symbol: string) {
     this.subscribedSymbols.add(symbol);
     this.rawSend({ type: 'subscribe_price', symbol });
+  }
+
+  /** Терминал открыл счёт: сервер скажет account_changed, как только биржа сообщит об изменении. */
+  watchAccount(exchange: string, account_id: number) {
+    const a = { exchange, account_id };
+    this.watchedAccounts.set(`${exchange}:${account_id}`, a);
+    this.rawSend({ type: 'watch_account', ...a });
+    return () => {
+      this.watchedAccounts.delete(`${exchange}:${account_id}`);
+      this.rawSend({ type: 'unwatch_account', ...a });
+    };
   }
 
   subscribeToBot(bot_id: number) {

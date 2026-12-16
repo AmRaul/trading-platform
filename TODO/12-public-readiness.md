@@ -139,12 +139,12 @@ middleware нет, права проверяет бэкенд. `next/image` в �
 | 2 | Обновить Next.js + `npm audit fix` | P0 | ✅ Next 16.5.1, React 19, `npm audit` — 0 |
 | 3 | Обновить fastapi/starlette, python-multipart, python-jose | P1 | ✅ FastAPI 0.168 / Starlette 1.10 (и в price-tracker), python-jose → PyJWT, pip-audit: 44 → 4 (orjson через ccxt, исправления нет) |
 | 4 | `pip-audit` и `npm audit` в CI | P1 | ✅ job `audit` в deploy.yml, не блокирует выкладку |
-| 5 | Grafana: обновить и закрыть доступ | P1 | обновление ✅ 12.4.17 (11.6 больше не обновляется); доступ — открыт, решить |
-| 6 | Защитные заголовки в nginx, `server_tokens off` | P1 | файл `deploy/nginx/security.conf` готов, положить на сервер руками; CSP — позже (TradingView, inline-скрипты Next) |
+| 5 | Grafana: обновить и закрыть доступ | P1 | обновление ✅ 12.4.17 (11.6 больше не обновляется); доступ оставлен открытым сознательно (заходит с телефона; пароль сильный, Grafana сама режет подбор) — вернуться, когда появятся чужие пользователи |
+| 6 | Защитные заголовки в nginx, `server_tokens off` | P1 | ✅ `deploy/nginx/security.conf` в /etc/nginx/conf.d на сервере (16.12); CSP — позже (TradingView, inline-скрипты Next) |
 | 7 | Проверка прав ключа при добавлении (без вывода, с IP) | P1, до чужих денег | ✅ `domain/terminal/key_policy.py`: Bybit, Bitget, ключ Bybit у Cryptorg |
-| 8 | Пул потоков для бирж в api + кэш `/state` | P1, до десятков пользователей | |
-| 9 | TOTP | P2 | |
-| 10 | Лимит регистрации | P2 | |
+| 8 | Пул потоков для бирж в api + кэш `/state` | P1, до десятков пользователей | ✅ `core/exchange_pool.py` (64 потока), `application/terminal_state_cache.py` (1,5 с, сброс после действий). Личный WebSocket бирж для терминала ✅ (Bybit, Bitget, Cryptorg по ключу чтения Bybit; `adapters/private_streams.py`, `application/account_streams.py`), опрос при живом потоке — раз в 30 с. Для ботов (trader) — отдельно, позже |
+| 9 | TOTP (2FA) | P2 | отложено 16.12. При внедрении: MCP входит паролем (`KANDLE_MCP_USERNAME`) — сначала дать ему токен только на чтение, иначе 2FA на этом аккаунте сломает MCP |
+| 10 | Лимит регистрации | P2 | ✅ 5 попыток в час с одного IP; при 20 заявках в ожидании регистрация закрыта |
 | 11 | Ключ шифрования отдельно + расшифровка только в trader | P2, до рынка | |
 | 12 | Нагрузочный тест, проверка восстановления из бэкапа | P2 | |
 | 13 | OAuth/брокерская программа бирж | P3, рынок | |
