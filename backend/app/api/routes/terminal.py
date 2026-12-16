@@ -28,6 +28,7 @@ from app.adapters.bybit_market_data import BybitMarketDataAdapter
 from app.adapters.bitget_terminal import BitgetTerminalAdapter, bitget_klines
 from app.adapters.cryptorg_terminal import CAPABILITIES as CRYPTORG_CAPS
 from app.api.deps import get_current_user
+from app.application import candle_cache
 from app.core.database import get_db, release
 from app.domain.indicators.standard import INDICATORS, compute
 from app.domain.signals.chart_series import INTERVAL_MS
@@ -507,10 +508,12 @@ async def candles(symbol: str = Query(..., min_length=5, max_length=30), timefra
     to_ms = int(time.time() * 1000)
     shown_from = to_ms - bars * iv
     start = shown_from - (WARMUP_BARS * iv if indicators.strip() else 0)
+    # общий кэш: закрытые свечи — из Redis, с биржи только хвост (лимит запросов биржи — на IP сервера)
     if source == "bitget":
-        rows = await bitget_klines(sym, timeframe, start, to_ms)
+        fetch = lambda s, e: bitget_klines(sym, timeframe, s, e)  # noqa: E731
     else:
-        rows = await BybitMarketDataAdapter().get_klines_range(sym, timeframe, start, to_ms)
+        fetch = lambda s, e: BybitMarketDataAdapter().get_klines_range(sym, timeframe, s, e)  # noqa: E731
+    rows = await candle_cache.get_range(source, sym, timeframe, start, to_ms, fetch)
     if not rows:
         raise HTTPException(status_code=404, detail=f"Нет свечей {source.capitalize()} для {sym}")
     lines: List[dict] = []
