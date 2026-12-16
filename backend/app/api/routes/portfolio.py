@@ -135,9 +135,13 @@ def paper_rows(bots: Dict, marks: Dict[str, float]) -> List[Dict]:
 
 @router.get("/exchanges")
 async def exchanges(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
-    from app.adapters.bybit_executor import BybitExecutorAdapter
-    from app.adapters.executor_factory import cryptorg_reader
-    from app.core.encryption import decrypt
+    from app.gateway.client import RemoteAdapter
+
+    def reader(kind, a):
+        """Чтение счёта через шлюз бирж (ключи — только там); Cryptorg без ключа чтения — None."""
+        if kind == "cryptorg" and not (a.api_key and a.api_secret):
+            return None
+        return RemoteAdapter("reader", kind, a.id, a.user_id, timeout=ACCOUNT_TIMEOUT_SEC + 5)
 
     bybit_accs = (await db.execute(select(BybitAccount).where(BybitAccount.user_id == current_user.id)
                                    .order_by(BybitAccount.id))).scalars().all()
@@ -147,17 +151,14 @@ async def exchanges(db: AsyncSession = Depends(get_db), current_user: User = Dep
     cryptorg_bots = await _bot_positions(db, current_user, "cryptorg")
     paper_bots = await _bot_positions(db, current_user, "paper")
 
-    jobs = [_exchange_account("bybit", a, BybitExecutorAdapter(api_key=decrypt(a.api_key),
-                                                                api_secret=decrypt(a.api_secret), testnet=a.testnet),
-                              bybit_bots) for a in bybit_accs]
-    jobs += [_exchange_account("cryptorg", a, cryptorg_reader(a), cryptorg_bots) for a in cryptorg_accs]
-    from app.adapters.bitget_executor import bitget_adapter
+    jobs = [_exchange_account("bybit", a, reader("bybit", a), bybit_bots) for a in bybit_accs]
+    jobs += [_exchange_account("cryptorg", a, reader("cryptorg", a), cryptorg_bots) for a in cryptorg_accs]
     from app.models.exchange_account import ExchangeAccount
     bitget_accs = (await db.execute(select(ExchangeAccount).where(
         ExchangeAccount.user_id == current_user.id, ExchangeAccount.exchange == "bitget")
         .order_by(ExchangeAccount.id))).scalars().all()
     bitget_bots = await _bot_positions(db, current_user, "bitget") if bitget_accs else {}
-    jobs += [_exchange_account("bitget", a, bitget_adapter(a), bitget_bots) for a in bitget_accs]
+    jobs += [_exchange_account("bitget", a, reader("bitget", a), bitget_bots) for a in bitget_accs]
     accounts, marks, spot = await asyncio.gather(
         asyncio.gather(*jobs),
         _mark_prices(sorted({s for (_, s, _) in paper_bots})),

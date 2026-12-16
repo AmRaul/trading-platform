@@ -9,7 +9,7 @@ from app.schemas.position import PositionResponse, PositionManagedUpdate, Positi
 from app.api.deps import get_current_user
 from app.domain.trading.entities import OrderInfo
 from app.domain.trading.position_calculator import PositionCalculator
-from app.adapters.executor_factory import build_executor
+from app.gateway.client import RemoteAdapter
 import logging
 
 logger = logging.getLogger(__name__)
@@ -186,7 +186,8 @@ async def set_position_trailing(
         # unconditionally here would wrongly clear an already-active TP.
         tp_pct = calculator.tp_percent_for_order(position.order_count)
 
-        executor = await build_executor(bot, db)
+        # стоп на биржу — через шлюз бирж (ключи — только там); paper — тоже через него, без ключа
+        executor = RemoteAdapter("bot", bot.exchange, None, bot.user_id, bot_id=bot.id)
         update_result = await executor.update_stop_and_tp(
             symbol=bot.symbol,
             side=bot.side.lower(),

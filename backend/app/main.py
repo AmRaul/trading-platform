@@ -83,12 +83,24 @@ async def lifespan(app: FastAPI):
     await close_redis()
 
 
+from app.gateway.client import GatewayError  # noqa: E402
+
 app = FastAPI(
     title="Trading Dashboard API",
     description="Trend Pyramiding Trading Bot API",
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# Ошибка шлюза бирж (ключи бирж — только в нём) → понятный ответ вместо 500
+GATEWAY_STATUS = {"not_found": 404, "no_reader": 400, "forbidden": 403, "unavailable": 503}
+
+
+@app.exception_handler(GatewayError)
+async def gateway_exception_handler(request: Request, exc: GatewayError):
+    logger.warning(f"[gateway {exc.code}] {request.method} {request.url.path} — {exc.message}")
+    return JSONResponse(status_code=GATEWAY_STATUS.get(exc.code, 502), content={"detail": exc.message})
+
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):

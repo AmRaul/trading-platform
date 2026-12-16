@@ -51,9 +51,12 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    # API: REST и WebSocket браузера. Ботов не ведёт — команды и статус через Redis (trader)
+    # API: REST и WebSocket браузера. Ботов не ведёт — команды и статус через Redis (trader).
+    # Ключа шифрования нет: всё, где нужен ключ биржи, делает шлюз бирж (gateway) — взлом сайта
+    # не раскрывает ключи. Пустое значение перекрывает ENCRYPTION_KEY из .env.
     environment:
       - ROLE=api
+      - ENCRYPTION_KEY=
     ports:
       - "127.0.0.1:8000:8000"
     networks:
@@ -82,6 +85,36 @@ services:
   # менялась торговая часть бэкенда, — правка фронтенда или API ботов не перезапускает.
   # Без env_file: .env переписывается каждый деплой (теги образов), и compose пересоздавал бы
   # контейнер из-за изменившегося окружения. Здесь — только то, что нужно trader.
+  # Шлюз бирж: держит ключ шифрования и выполняет для api запросы с ключами бирж (терминал, портфель,
+  # проверка и шифрование новых ключей, личные потоки). Без HTTP — вход только очередь в Redis.
+  gateway:
+    image: ${BACKEND_IMAGE:-ghcr.io/amraul/trading-platform-execution:latest}
+    container_name: trading_gateway
+    restart: unless-stopped
+    command: ["python", "-m", "app.gateway"]
+    environment:
+      - ROLE=gateway
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=${REDIS_URL}
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - ADMIN_USERNAME=${ADMIN_USERNAME}
+      - SERVER_IP=${SERVER_IP:-}
+      - CRYPTORG_BASE_URL=${CRYPTORG_BASE_URL:-https://api2.cryptorg.net}
+    networks:
+      - trading_network
+    logging:
+      driver: json-file
+      options:
+        tag: "trading_gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
   trader:
     image: ${TRADER_IMAGE:-ghcr.io/amraul/trading-platform-execution:latest}
     container_name: trading_trader

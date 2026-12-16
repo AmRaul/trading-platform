@@ -8,8 +8,8 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models import User
 from app.models.bybit_account import BybitAccount
-from app.core.encryption import encrypt, decrypt
-from app.application.key_check import bybit_key_refusal, refuse
+from app.application.key_check import refuse
+from app.gateway.client import call as gateway_call
 
 router = APIRouter()
 
@@ -38,8 +38,16 @@ class BybitAccountResponse(BaseModel):
         from_attributes = True
 
 
-def _hint(decrypted_key: str) -> str:
-    return "..." + decrypted_key[-6:] if len(decrypted_key) > 6 else "..."
+def _hint(tail: str) -> str:
+    """tail — последние символы ключа (их отдаёт шлюз бирж: у api ключа шифрования нет)."""
+    return "..." + tail[-6:] if len(tail) > 6 else "..."
+
+
+async def _tails(user_id: int, accounts) -> list:
+    if not accounts:
+        return []
+    return await gateway_call("keys.tails", user_id=user_id, items=[
+        {"exchange": "bybit", "account_id": a.id, "field": "api_key"} for a in accounts])
 
 
 @router.get("/", response_model=List[BybitAccountResponse])
@@ -51,14 +59,15 @@ async def get_bybit_accounts(
         select(BybitAccount).where(BybitAccount.user_id == current_user.id)
     )
     accounts = result.scalars().all()
+    tails = await _tails(current_user.id, accounts)
     return [
         BybitAccountResponse(
             id=a.id,
             name=a.name,
-            api_key_hint=_hint(decrypt(a.api_key)),
+            api_key_hint=_hint(tail),
             testnet=a.testnet,
         )
-        for a in accounts
+        for a, tail in zip(accounts, tails)
     ]
 
 
@@ -69,12 +78,15 @@ async def create_bybit_account(
     current_user: User = Depends(get_current_user),
 ):
     """Ключ проверяется у биржи: без права вывода, торговый — с привязкой к IP (testnet — без проверки)."""
-    refuse(await bybit_key_refusal(data.api_key.strip(), data.api_secret.strip(), data.testnet))
+    prepared = await gateway_call("keys.prepare", timeout=40, exchange="bybit", user_id=current_user.id,
+                                  values={"api_key": data.api_key, "api_secret": data.api_secret},
+                                  testnet=data.testnet)
+    refuse(prepared["refusal"])
     account = BybitAccount(
         user_id=current_user.id,
         name=data.name,
-        api_key=encrypt(data.api_key),
-        api_secret=encrypt(data.api_secret),
+        api_key=prepared["sealed"]["api_key"],
+        api_secret=prepared["sealed"]["api_secret"],
         testnet=data.testnet,
     )
     db.add(account)
@@ -83,7 +95,7 @@ async def create_bybit_account(
     return BybitAccountResponse(
         id=account.id,
         name=account.name,
-        api_key_hint=_hint(data.api_key),
+        api_key_hint=_hint(prepared["tails"].get("api_key", "")),
         testnet=account.testnet,
     )
 
@@ -105,27 +117,32 @@ async def update_bybit_account(
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
 
+    tail = None
     if data.api_key is not None or data.api_secret is not None or data.testnet is not None:
-        key = data.api_key.strip() if data.api_key is not None else decrypt(account.api_key)
-        secret = data.api_secret.strip() if data.api_secret is not None else decrypt(account.api_secret)
-        testnet = data.testnet if data.testnet is not None else account.testnet
-        refuse(await bybit_key_refusal(key, secret, testnet))
+        # итоговый ключ (новый или сохранённый) проверяет и шифрует шлюз бирж
+        prepared = await gateway_call("keys.prepare", timeout=40, exchange="bybit", user_id=current_user.id,
+                                      account_id=account.id, testnet=data.testnet,
+                                      values={"api_key": data.api_key, "api_secret": data.api_secret})
+        refuse(prepared["refusal"])
+        if data.api_key is not None:
+            account.api_key = prepared["sealed"]["api_key"]
+        if data.api_secret is not None:
+            account.api_secret = prepared["sealed"]["api_secret"]
+        tail = prepared["tails"].get("api_key", "")
 
     if data.name is not None:
         account.name = data.name
-    if data.api_key is not None:
-        account.api_key = encrypt(data.api_key)
-    if data.api_secret is not None:
-        account.api_secret = encrypt(data.api_secret)
     if data.testnet is not None:
         account.testnet = data.testnet
 
     await db.commit()
     await db.refresh(account)
+    if tail is None:
+        tail = (await _tails(current_user.id, [account]))[0]
     return BybitAccountResponse(
         id=account.id,
         name=account.name,
-        api_key_hint=_hint(decrypt(account.api_key)),
+        api_key_hint=_hint(tail),
         testnet=account.testnet,
     )
 

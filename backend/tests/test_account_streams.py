@@ -60,7 +60,7 @@ class FakeRunner:
     def __init__(self):
         self.started, self.cancelled = [], []
 
-    def __call__(self, make_protocol, on_event, on_live, label):
+    def __call__(self, key, user_id, on_event, on_live, label):
         rec = {"label": label, "on_event": on_event, "on_live": on_live}
         self.started.append(rec)
 
@@ -91,8 +91,8 @@ def _proto():
 
 async def test_one_stream_per_account_shared_by_screens(setup):
     streams, runner, sent = setup
-    await streams.watch("phone", ("bybit", 1), "id1", _proto)
-    await streams.watch("web", ("bybit", 1), "id1", _proto)
+    await streams.watch("phone", ("bybit", 1), "id1", 1)
+    await streams.watch("web", ("bybit", 1), "id1", 1)
     await asyncio.sleep(0)
     assert len(runner.started) == 1
     # каждому сразу — статус потока (ещё не подключён)
@@ -101,7 +101,7 @@ async def test_one_stream_per_account_shared_by_screens(setup):
 
 async def test_burst_of_events_becomes_one_notification_and_drops_cache(setup):
     streams, runner, sent = setup
-    await streams.watch("phone", ("bybit", 1), "id1", _proto)
+    await streams.watch("phone", ("bybit", 1), "id1", 1)
     await asyncio.sleep(0)
     await terminal_state_cache.get(("bybit", 1), lambda: asyncio.sleep(0, "old"))
     for _ in range(4):   # ордер, исполнение, позиция, баланс одной сделки
@@ -114,7 +114,7 @@ async def test_burst_of_events_becomes_one_notification_and_drops_cache(setup):
 
 async def test_live_status_broadcast_and_reconnect_triggers_refetch(setup):
     streams, runner, sent = setup
-    await streams.watch("phone", ("bybit", 1), "id1", _proto)
+    await streams.watch("phone", ("bybit", 1), "id1", 1)
     await asyncio.sleep(0)
     sent.clear()
     runner.started[0]["on_live"](True)
@@ -126,8 +126,8 @@ async def test_live_status_broadcast_and_reconnect_triggers_refetch(setup):
 
 async def test_stream_stops_after_last_screen_leaves(setup):
     streams, runner, _ = setup
-    await streams.watch("phone", ("bybit", 1), "id1", _proto)
-    await streams.watch("web", ("bybit", 1), "id1", _proto)
+    await streams.watch("phone", ("bybit", 1), "id1", 1)
+    await streams.watch("web", ("bybit", 1), "id1", 1)
     await asyncio.sleep(0)
     streams.unwatch_all("phone")
     await asyncio.sleep(0.1)
@@ -139,19 +139,19 @@ async def test_stream_stops_after_last_screen_leaves(setup):
 
 async def test_coming_back_within_grace_keeps_stream(setup):
     streams, runner, _ = setup
-    await streams.watch("phone", ("bybit", 1), "id1", _proto)
+    await streams.watch("phone", ("bybit", 1), "id1", 1)
     await asyncio.sleep(0)
     streams.unwatch_all("phone")
-    await streams.watch("phone", ("bybit", 1), "id1", _proto)   # переключил экран и вернулся
+    await streams.watch("phone", ("bybit", 1), "id1", 1)   # переключил экран и вернулся
     await asyncio.sleep(0.1)
     assert runner.cancelled == [] and len(runner.started) == 1
 
 
 async def test_new_key_restarts_stream(setup):
     streams, runner, _ = setup
-    await streams.watch("phone", ("bybit", 1), "old-key", _proto)
+    await streams.watch("phone", ("bybit", 1), "old-key", 1)
     await asyncio.sleep(0)
-    await streams.watch("phone", ("bybit", 1), "new-key", _proto)
+    await streams.watch("phone", ("bybit", 1), "new-key", 1)
     await asyncio.sleep(0)
     assert len(runner.started) == 2 and runner.cancelled == ["bybit:1"]
 
@@ -159,7 +159,7 @@ async def test_new_key_restarts_stream(setup):
 async def test_watch_limit_counts_per_connection(setup):
     streams, _, _ = setup
     for i in range(3):
-        await streams.watch("phone", ("bybit", i), f"id{i}", _proto)
+        await streams.watch("phone", ("bybit", i), f"id{i}", 1)
     assert streams.watched_by("phone") == 3 and streams.watched_by("web") == 0
     await streams.close_all()
 
@@ -202,8 +202,8 @@ async def test_watch_account_only_own_and_valid(monkeypatch):
     monkeypatch.setattr(terminal, "_account", fake_account)
     watched = []
 
-    async def fake_watch(ws, key, ident, make):
-        watched.append((ws, key, ident))
+    async def fake_watch(ws, key, ident, user_id):
+        watched.append((ws, key, ident, user_id))
     monkeypatch.setattr(wsroute.account_streams, "watch", fake_watch)
     me, stranger = SimpleNamespace(id=1), SimpleNamespace(id=2)
 
@@ -214,7 +214,8 @@ async def test_watch_account_only_own_and_valid(monkeypatch):
     await wsroute.watch_account({"exchange": "bybit", "account_id": 4}, "ws", me)         # нет такого
     assert watched == []
     await wsroute.watch_account({"exchange": "bybit", "account_id": 3}, "ws", me)
-    assert watched == [("ws", ("bybit", 3), ("enc-k", "enc-s", False))]
+    # ключи не расшифровываются: ident — шифртекст, поток держит шлюз
+    assert watched == [("ws", ("bybit", 3), ("enc-k", "enc-s", None, False), 1)]
 
 
 async def test_cryptorg_without_read_key_has_no_stream():

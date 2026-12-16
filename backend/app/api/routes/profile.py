@@ -7,7 +7,7 @@ from app.core.database import get_db
 from app.models import User
 from app.models.user_credential import UserCredential
 from app.api.deps import get_current_user
-from app.core.encryption import encrypt, decrypt
+from app.gateway.client import call as gateway_call
 
 router = APIRouter()
 
@@ -40,9 +40,11 @@ async def get_credentials(
     cred = result.scalar_one_or_none()
     if not cred:
         return None
+    tail = (await gateway_call("keys.tails", user_id=current_user.id, items=[
+        {"exchange": "credential", "account_id": cred.id, "field": "webhook_url"}]))[0]
     return CredentialResponse(
         exchange=cred.exchange,
-        webhook_url_hint="..." + decrypt(cred.webhook_url)[-8:],
+        webhook_url_hint="..." + tail,
         has_api_key=bool(cred.api_key),
         has_api_secret=bool(cred.api_secret),
     )
@@ -58,21 +60,25 @@ async def upsert_credentials(
         select(UserCredential).where(UserCredential.user_id == current_user.id)
     )
     cred = result.scalar_one_or_none()
+    # шифрует шлюз бирж: у api ключа шифрования нет
+    sealed = (await gateway_call("keys.prepare", exchange="credential", user_id=current_user.id, check=False,
+                                 values={"webhook_url": data.webhook_url, "api_key": data.api_key or None,
+                                         "api_secret": data.api_secret or None}))["sealed"]
 
     if cred:
         cred.exchange = data.exchange
-        cred.webhook_url = encrypt(data.webhook_url)
+        cred.webhook_url = sealed["webhook_url"]
         if data.api_key:
-            cred.api_key = encrypt(data.api_key)
+            cred.api_key = sealed["api_key"]
         if data.api_secret:
-            cred.api_secret = encrypt(data.api_secret)
+            cred.api_secret = sealed["api_secret"]
     else:
         cred = UserCredential(
             user_id=current_user.id,
             exchange=data.exchange,
-            webhook_url=encrypt(data.webhook_url),
-            api_key=encrypt(data.api_key) if data.api_key else None,
-            api_secret=encrypt(data.api_secret) if data.api_secret else None,
+            webhook_url=sealed["webhook_url"],
+            api_key=sealed.get("api_key"),
+            api_secret=sealed.get("api_secret"),
         )
         db.add(cred)
 
