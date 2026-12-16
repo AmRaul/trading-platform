@@ -37,6 +37,28 @@ const UP = '#26a69a';
 const DOWN = '#ef5350';
 const GRAB_PX = 6;
 
+type Bar = { open: number; high: number; low: number; close: number; volume?: number };
+
+/** Объём коротко: 1 234 567 → 1.23M */
+function compact(v: number) {
+  const a = Math.abs(v);
+  return a >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(v / 1e6).toFixed(2)}M`
+    : a >= 1e3 ? `${(v / 1e3).toFixed(2)}K` : v.toFixed(a >= 10 ? 0 : 2);
+}
+
+/** Строка над графиком: O H L C, изменение открытие→закрытие, размах свечи, объём */
+function legendHtml(b: Bar | null, prec: number) {
+  if (!b) return '';
+  const pct = b.open ? (b.close - b.open) / b.open * 100 : 0;
+  const range = b.low ? (b.high - b.low) / b.low * 100 : 0;
+  const color = b.close >= b.open ? UP : DOWN;
+  const n = (x: number) => `<span style="color:${color}">${x.toFixed(prec)}</span>`;
+  return `O ${n(b.open)} H ${n(b.high)} L ${n(b.low)} C ${n(b.close)} `
+    + `<span style="color:${color}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</span> `
+    + `<span title="размах свечи: от минимума до максимума">↕ ${range.toFixed(2)}%</span>`
+    + (b.volume !== undefined ? ` Vol ${compact(b.volume)}` : '');
+}
+
 function precisionOf(price: number) {
   return price >= 1000 ? 2 : price >= 10 ? 3 : price >= 1 ? 4 : price >= 0.01 ? 5 : 8;
 }
@@ -50,6 +72,9 @@ export default function TerminalChart(props: Props) {
   const indRef = useRef<Map<string, ISeriesApi<'Line'>>>(new Map());
   const lcRef = useRef<typeof import('lightweight-charts') | null>(null);
   const priceLinesRef = useRef<{ spec: ChartLine; line: IPriceLine }[]>([]);
+  const legendRef = useRef<HTMLDivElement>(null);
+  const precRef = useRef(2);
+  const hoverRef = useRef(false);   // курсор над свечой — строка про неё, а не про последнюю
   const propsRef = useRef(props);
   propsRef.current = props;
   const indSpec = data.indicators.map(l => `${l.key}@${l.pane}`).join(',');
@@ -83,6 +108,7 @@ export default function TerminalChart(props: Props) {
       chartRef.current = chart;
       const last = data.candles[data.candles.length - 1]?.close ?? 1;
       const prec = precisionOf(last);
+      precRef.current = prec;
       const candles = chart.addSeries(lc.CandlestickSeries, {
         upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
         priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
@@ -94,6 +120,12 @@ export default function TerminalChart(props: Props) {
       });
       chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
       volRef.current = vol;
+      chart.subscribeCrosshairMove(param => {
+        const b = param.time ? param.seriesData.get(candles) as Bar | undefined : undefined;
+        hoverRef.current = !!b;
+        const v = param.time ? (param.seriesData.get(vol) as { value?: number } | undefined)?.value : undefined;
+        showLegend(b ? { ...b, volume: v } : lastBar());
+      });
 
       const panes = Array.from(new Set(data.indicators.map(l => l.pane).filter(p => p !== 'price')));
       const map = new Map<string, ISeriesApi<'Line'>>();
@@ -129,6 +161,16 @@ export default function TerminalChart(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartKey]);
 
+  function lastBar(): Bar | null {
+    const { data: d, live: lv } = propsRef.current;
+    const last = d.candles[d.candles.length - 1] ?? null;
+    return lv && (!last || lv.time >= last.time) ? lv : last;
+  }
+
+  function showLegend(b: Bar | null) {
+    if (legendRef.current) legendRef.current.innerHTML = legendHtml(b, precRef.current);
+  }
+
   function setAll() {
     const d = propsRef.current.data;
     const c = candlesRef.current;
@@ -140,6 +182,7 @@ export default function TerminalChart(props: Props) {
     for (const l of d.indicators) {
       indRef.current.get(l.key)?.setData(l.points.map(p => ({ time: p.time as UTCTimestamp, value: p.value })));
     }
+    if (!hoverRef.current) showLegend(lastBar());
   }
 
   // обновление данных (раз в минуту) — без пересоздания графика
@@ -157,6 +200,7 @@ export default function TerminalChart(props: Props) {
         time: live.time as UTCTimestamp, value: live.volume,
         color: live.close >= live.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
       });
+      if (!hoverRef.current) showLegend(live);
     } catch { /* бар старее последнего — пропускаем */ }
   }, [live]);
 
@@ -286,6 +330,7 @@ export default function TerminalChart(props: Props) {
   return (
     <div className="relative w-full h-full min-h-[420px]">
       <div ref={box} className="w-full h-full min-h-[420px]" />
+      <div ref={legendRef} className="absolute left-2 top-[36px] z-10 pointer-events-none font-mono text-[11px] text-[#a3b3b9] whitespace-nowrap" />
       <ChartDrawings chart={api?.chart ?? null} series={api?.series ?? null} times={times} tfSec={tfSec}
         storageKey={data.symbol} shiftRuler={false} onActivate={props.onDrawingTool} />
     </div>

@@ -8,11 +8,15 @@
   html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden;
                -webkit-user-select: none; -webkit-touch-callout: none; }
   #chart { position: absolute; inset: 0; }
+  /* строка про свечу под пальцем (без касания — последняя): O H L C, изменение, размах, объём */
+  #legend { position: absolute; left: 6px; top: 4px; z-index: 5; pointer-events: none;
+            font: 10px -apple-system, Menlo, monospace; white-space: nowrap; }
 </style>
 <script src="lightweight-charts.js"></script>
 </head>
 <body>
 <div id="chart"></div>
+<div id="legend"></div>
 <script>
 // График терминала: свечи монеты, живая свеча из потока биржи, линии позиции и ордеров.
 // Swift вызывает setCandles(данные, палитра), updateBar(свеча), setLevels(уровни).
@@ -27,7 +31,31 @@ let C = null;                    // цвета из приложения (ChartP
 const TZ = -new Date().getTimezoneOffset() * 60;   // подписи времени — по часам телефона
 const local = t => t + TZ;
 
-let chart = null, candles = null, lastBar = null, viewKey = '', priceLines = [];
+let chart = null, candles = null, volume = null, lastBar = null, viewKey = '', priceLines = [];
+let prec = 2, touching = false;
+
+function precisionOf(p) { return p >= 1000 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : p >= 0.01 ? 5 : 8; }
+function compact(v) {
+  const a = Math.abs(v);
+  return a >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : a >= 1e6 ? (v / 1e6).toFixed(2) + 'M'
+    : a >= 1e3 ? (v / 1e3).toFixed(2) + 'K' : v.toFixed(a >= 10 ? 0 : 2);
+}
+function volBar(b) {
+  return { time: b.time, value: b.volume || 0, color: (b.close >= b.open ? C.up : C.down) + '59' };
+}
+/// Строка над графиком: O H L C, изменение открытие→закрытие, размах свечи (мин→макс), объём
+function showLegend(b) {
+  const el = document.getElementById('legend');
+  if (!b || !C) { el.innerHTML = ''; return; }
+  const pct = b.open ? (b.close - b.open) / b.open * 100 : 0;
+  const range = b.low ? (b.high - b.low) / b.low * 100 : 0;
+  const col = b.close >= b.open ? C.up : C.down;
+  const n = x => `<span style="color:${col}">${x.toFixed(prec)}</span>`;
+  el.style.color = C.text;
+  el.innerHTML = `O ${n(b.open)} H ${n(b.high)} L ${n(b.low)} C ${n(b.close)}<br>`
+    + `<span style="color:${col}">${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</span> &nbsp;↕ ${range.toFixed(2)}%`
+    + (b.volume != null ? ` &nbsp;Vol ${compact(b.volume)}` : '');
+}
 let VERT = false;   // двигать ли график пальцем вверх-вниз: да — во весь экран, нет — на экране терминала
 
 function setVertical(on) {
@@ -58,12 +86,30 @@ function setCandles(data, palette) {
     handleScale: { pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true },
     kineticScroll: { touch: true },
   });
+  const bars = data.candles.map(c => ({ time: local(c.time), open: c.open, high: c.high, low: c.low, close: c.close,
+                                       volume: c.volume }));
+  prec = precisionOf(bars.length ? bars[bars.length - 1].close : 1);
   candles = chart.addSeries(LC.CandlestickSeries, {
     upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down,
+    priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
   });
-  const bars = data.candles.map(c => ({ time: local(c.time), open: c.open, high: c.high, low: c.low, close: c.close }));
-  candles.setData(bars);
+  candles.setData(bars.map(({ volume, ...b }) => b));
+  // объём — снизу, своей шкалой без подписей, полупрозрачный цвет свечи
+  volume = chart.addSeries(LC.HistogramSeries, {
+    priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
+  });
+  chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  volume.setData(bars.map(volBar));
   lastBar = bars.length ? bars[bars.length - 1] : null;
+  showLegend(lastBar);
+
+  // палец на графике (долгое касание — перекрестие) — строка про эту свечу; убрал — снова последняя
+  chart.subscribeCrosshairMove(param => {
+    const b = param.time ? param.seriesData.get(candles) : null;
+    touching = !!b;
+    const v = param.time ? param.seriesData.get(volume) : null;
+    showLegend(b ? { ...b, volume: v ? v.value : undefined } : lastBar);
+  });
 
   // короткий тап — цена под пальцем уходит в лимитный ордер (только в поле формы, не на биржу)
   chart.subscribeClick(param => {
@@ -101,8 +147,11 @@ function updateBar(bar) {
   if (!candles) return;
   const b = { time: local(bar.time), open: bar.open, high: bar.high, low: bar.low, close: bar.close };
   if (lastBar && b.time < lastBar.time) return;   // запоздавшее сообщение
-  lastBar = b;
   candles.update(b);
+  if (bar.volume != null) { b.volume = bar.volume; volume.update(volBar(b)); }
+  else if (lastBar && lastBar.time === b.time) b.volume = lastBar.volume;   // поток без объёма — старый объём
+  lastBar = b;
+  if (!touching) showLegend(lastBar);
 }
 
 /// Линии: вход позиции, стоп, тейк, ордера, будущий лимит из формы. Подписи у шкалы цен справа.

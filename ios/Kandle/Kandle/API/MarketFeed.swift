@@ -15,7 +15,11 @@ import Observation
 final class MarketFeed {
     struct Level: Equatable { let price: Double; let size: Double }
     /// Свеча: начало в секундах UTC.
-    struct Bar: Equatable, Codable { let time: Int; let open, high, low, close: Double }
+    struct Bar: Equatable, Codable {
+        let time: Int
+        let open, high, low, close: Double
+        var volume: Double? = nil   // объём в монетах — гистограмма и строка над графиком
+    }
 
     private(set) var bids: [Level] = []      // по убыванию цены
     private(set) var asks: [Level] = []      // по возрастанию цены
@@ -149,7 +153,8 @@ final class MarketFeed {
     private func handleBybit(_ m: [String: Any]) {
         guard let topic = m["topic"] as? String else { return }
         if topic.hasPrefix("kline."), let rows = m["data"] as? [[String: Any]], let k = rows.last {
-            setBar(time: Self.number(k["start"]).map { Int($0 / 1000) }, k["open"], k["high"], k["low"], k["close"])
+            setBar(time: Self.number(k["start"]).map { Int($0 / 1000) }, k["open"], k["high"], k["low"], k["close"],
+                   volume: k["volume"])
             return
         }
         guard let d = m["data"] as? [String: Any] else { return }
@@ -168,7 +173,8 @@ final class MarketFeed {
             guard let rows = m["data"] as? [[Any]],
                   let k = rows.max(by: { (Self.number($0.first) ?? 0) < (Self.number($1.first) ?? 0) }), k.count >= 5
             else { return }
-            setBar(time: Self.number(k[0]).map { Int($0 / 1000) }, k[1], k[2], k[3], k[4])
+            setBar(time: Self.number(k[0]).map { Int($0 / 1000) }, k[1], k[2], k[3], k[4],
+                   volume: k.count > 5 ? k[5] : nil)   // [5] — объём в монетах
             return
         }
         guard let d = (m["data"] as? [[String: Any]])?.first else { return }
@@ -203,10 +209,10 @@ final class MarketFeed {
         if let change { changePercent = change * 100 }
     }
 
-    private func setBar(time: Int?, _ open: Any?, _ high: Any?, _ low: Any?, _ close: Any?) {
+    private func setBar(time: Int?, _ open: Any?, _ high: Any?, _ low: Any?, _ close: Any?, volume: Any? = nil) {
         guard let time, let o = Self.number(open), let h = Self.number(high),
               let l = Self.number(low), let c = Self.number(close) else { return }
-        pendingBar = Bar(time: time, open: o, high: h, low: l, close: c)
+        pendingBar = Bar(time: time, open: o, high: h, low: l, close: c, volume: Self.number(volume))
     }
 
     func publish() {
