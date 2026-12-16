@@ -9,6 +9,7 @@ from app.api.deps import get_current_user
 from app.models import User
 from app.models.bybit_account import BybitAccount
 from app.core.encryption import encrypt, decrypt
+from app.application.key_check import bybit_key_refusal, refuse
 
 router = APIRouter()
 
@@ -67,6 +68,8 @@ async def create_bybit_account(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """Ключ проверяется у биржи: без права вывода, торговый — с привязкой к IP (testnet — без проверки)."""
+    refuse(await bybit_key_refusal(data.api_key.strip(), data.api_secret.strip(), data.testnet))
     account = BybitAccount(
         user_id=current_user.id,
         name=data.name,
@@ -101,6 +104,12 @@ async def update_bybit_account(
     account = result.scalar_one_or_none()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
+
+    if data.api_key is not None or data.api_secret is not None or data.testnet is not None:
+        key = data.api_key.strip() if data.api_key is not None else decrypt(account.api_key)
+        secret = data.api_secret.strip() if data.api_secret is not None else decrypt(account.api_secret)
+        testnet = data.testnet if data.testnet is not None else account.testnet
+        refuse(await bybit_key_refusal(key, secret, testnet))
 
     if data.name is not None:
         account.name = data.name

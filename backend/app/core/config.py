@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     ENCRYPTION_KEY: str = ""
 
+    # Внешний IP сервера — подсказка в отказе, если ключ биржи не привязан к IP (domain/terminal/key_policy.py)
+    SERVER_IP: str = ""
+
     # Admin access — single-owner dashboard, no role system. /api/admin/*
     # checks current_user.username against this value.
     ADMIN_USERNAME: str = ""

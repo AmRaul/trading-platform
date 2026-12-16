@@ -9,6 +9,7 @@ from app.api.deps import get_current_user
 from app.models import User
 from app.models.cryptorg_account import CryptorgAccount
 from app.core.encryption import encrypt, decrypt
+from app.application.key_check import bybit_key_refusal, refuse
 
 router = APIRouter()
 
@@ -65,6 +66,8 @@ async def create_account(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if data.api_key and data.api_secret:  # ключ Bybit счёта Cryptorg — те же правила, что у ключей Bybit
+        refuse(await bybit_key_refusal(data.api_key.strip(), data.api_secret.strip()))
     account = CryptorgAccount(
         user_id=current_user.id,
         name=data.name,
@@ -100,6 +103,12 @@ async def update_account(
     account = result.scalar_one_or_none()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
+
+    if data.api_key is not None or data.api_secret is not None:
+        key = data.api_key if data.api_key is not None else (decrypt(account.api_key) if account.api_key else "")
+        secret = data.api_secret if data.api_secret is not None else (decrypt(account.api_secret) if account.api_secret else "")
+        if key.strip() and secret.strip():
+            refuse(await bybit_key_refusal(key.strip(), secret.strip()))
 
     if data.name is not None:
         account.name = data.name

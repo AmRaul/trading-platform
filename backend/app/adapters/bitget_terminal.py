@@ -369,6 +369,20 @@ class BitgetTerminalAdapter:
         closed.sort(key=lambda c: -c["closed_at_ms"])
         return {"ok": True, "positions": [], "closed": closed, "days": days}
 
+    async def key_info(self) -> Dict:
+        """Права и IP ключа: классический счёт — /api/v2/spot/account/info, единый (UTA) — /api/v3/account/info.
+        {"ok", "info"} — data ответа, или {"ok": False, "error"}."""
+        errors = []
+        for call in (self._ex.private_spot_get_v2_spot_account_info, self._ex.private_uta_get_v3_account_info):
+            try:
+                data = (await call()).get("data")
+            except Exception as e:
+                errors.append(_err(e))
+                continue
+            if isinstance(data, dict):
+                return {"ok": True, "info": data}
+        return {"ok": False, "error": "; ".join(errors) or "Bitget не отдал права ключа"}
+
     async def check_key(self) -> Dict:
         bal = await self.wallet_balance()
         return {"ok": bal["ok"], "error": bal.get("error"), "equity": bal.get("equity")}

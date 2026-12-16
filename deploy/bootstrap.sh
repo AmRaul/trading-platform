@@ -95,6 +95,7 @@ DOMAIN="$DOMAIN" envsubst '${DOMAIN}' \
   < "$SCRIPT_DIR/nginx/trading.conf.template" \
   > /etc/nginx/sites-available/trading.conf
 ln -sf /etc/nginx/sites-available/trading.conf /etc/nginx/sites-enabled/trading.conf
+install -m 644 "$SCRIPT_DIR/nginx/security.conf" /etc/nginx/conf.d/security.conf
 rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl reload nginx

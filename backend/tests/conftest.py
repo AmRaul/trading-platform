@@ -26,6 +26,7 @@ _mock_redis = MagicMock()
 _mock_redis.set_position_state = AsyncMock()
 _mock_redis.get_position_state = AsyncMock(return_value=None)
 _mock_redis.delete_position_state = AsyncMock()
+_mock_redis.get_redis = AsyncMock()
 sys.modules["app.core.redis"] = _mock_redis
 
 # Mock external service modules

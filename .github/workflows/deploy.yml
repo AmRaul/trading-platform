@@ -30,6 +30,33 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # Известные уязвимости в зависимостях. Не входит в needs сборки: красный крестик на PR виден,
+  # но срочную правку ботов не держит. Исключения — только уязвимости без исправленной версии.
+  audit:
+    name: Audit · dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pip-audit
+      - name: pip-audit
+        # orjson (тянет ccxt): PYSEC-2026-4403..4406 — исправления нет; убрать, когда выйдет
+        run: |
+          for r in backend/requirements.txt services/*/requirements.txt; do
+            echo "== $r"
+            pip-audit -r "$r" --progress-spinner off \
+              --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+              --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 || fail=1
+          done
+          exit ${fail:-0}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: npm audit
+        run: cd frontend && npm audit --omit=dev --audit-level=high
+
   test-backend:
     name: Tests · backend
     runs-on: ubuntu-latest
@@ -274,16 +301,21 @@ jobs:
           TELEGRAM_BACKUP_CHAT_ID: ${{ secrets.TELEGRAM_BACKUP_CHAT_ID }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
           TRADER_IMAGE: ${{ steps.trader.outputs.image }}
+          SERVER_IP: ${{ vars.SERVER_IP }}
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
-          envs: IMAGE_PREFIX,TAG,GHCR_USER,GHCR_TOKEN,DOMAIN,DB_USER,DB_PASSWORD,SECRET_KEY,ENCRYPTION_KEY,ADMIN_USERNAME,GRAFANA_PASSWORD,KANDLE_MCP_USERNAME,KANDLE_MCP_PASSWORD,KANDLE_MCP_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,TELEGRAM_BACKUP_CHAT_ID,BACKUP_PASSPHRASE,TRADER_IMAGE
+          envs: IMAGE_PREFIX,TAG,GHCR_USER,GHCR_TOKEN,DOMAIN,DB_USER,DB_PASSWORD,SECRET_KEY,ENCRYPTION_KEY,ADMIN_USERNAME,GRAFANA_PASSWORD,KANDLE_MCP_USERNAME,KANDLE_MCP_PASSWORD,KANDLE_MCP_TOKEN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,TELEGRAM_BACKUP_CHAT_ID,BACKUP_PASSPHRASE,TRADER_IMAGE,SERVER_IP
           script_stop: true
           script: |
             set -euo pipefail
             cd /opt/trading-platform
             IMAGE_PREFIX=$(echo "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')
+
+            # IP сервера — подсказка пользователю, к какому IP привязать ключ биржи
+            # (переменная репозитория SERVER_IP; нет её — первый адрес сервера)
+            SERVER_IP="${SERVER_IP:-$(hostname -I | awk '{print $1}')}"
 
             # .env is rebuilt from GitHub secrets on every deploy (single source of truth).
             # Values are single-quoted so compose does not interpolate '$' inside them.
@@ -298,6 +330,7 @@ jobs:
             SECRET_KEY='${SECRET_KEY}'
             ENCRYPTION_KEY='${ENCRYPTION_KEY}'
             ADMIN_USERNAME='${ADMIN_USERNAME}'
+            SERVER_IP='${SERVER_IP}'
             BYBIT_TESTNET='false'
             CRYPTORG_BASE_URL='https://api2.cryptorg.net'
             BACKEND_CORS_ORIGINS='["https://${DOMAIN}"]'

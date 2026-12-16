@@ -461,6 +461,21 @@ class BybitExecutorAdapter:
         closed.sort(key=lambda c: -c["closed_at_ms"])
         return {"ok": True, "positions": positions, "closed": closed, "days": days}
 
+    async def api_key_info(self) -> Dict:
+        """Права ключа (/v5/user/query-api): {"ok", "info"} — result ответа, или {"ok": False, "error"}."""
+        for attempt in (1, 2):
+            try:
+                info = await self._run(lambda: self._client.get_api_key_information())
+                break
+            except Exception as e:
+                if attempt == 1 and "10002" in str(e):  # часы ушли — перемерить и повторить
+                    await self._run(bybit_clock.sync)
+                    continue
+                return {"ok": False, "error": str(e)[:300]}
+        if info.get("retCode") != 0:
+            return {"ok": False, "error": info.get("retMsg") or "Bybit отклонил запрос"}
+        return {"ok": True, "info": info.get("result") or {}}
+
     async def check_key(self) -> Dict:
         """Проверка ключа: работает ли, только ли чтение, какие позиции видны."""
         try:

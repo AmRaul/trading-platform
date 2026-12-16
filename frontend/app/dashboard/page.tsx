@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 
 // Старый адрес: сводка переехала в Portfolio и Bots
-export default function Redirect({ searchParams }: { searchParams: Record<string, string> }) {
-  const q = new URLSearchParams(searchParams).toString();
+export default async function Redirect({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const q = new URLSearchParams(await searchParams).toString();
   redirect(`/portfolio${q ? '?' + q : ''}`);
 }

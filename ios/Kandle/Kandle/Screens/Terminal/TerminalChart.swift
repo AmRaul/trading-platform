@@ -20,12 +20,33 @@ struct TerminalChart: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("terminalChartShown") private var shown = true
     @AppStorage("terminalChartTV") private var useTV = false
+    /// Включённые индикаторы — ключи через запятую, как на сайте
+    @AppStorage("terminalIndicators") private var indicatorsRaw = "ema:20,ema:200"
     @State private var candlesJSON: Data?
     @State private var error: String?
     @State private var toNow = 0
     @State private var fullscreen = false
 
     static let timeframes = [("1", "1м"), ("5", "5м"), ("15", "15м"), ("60", "1ч"), ("240", "4ч"), ("D", "1Д")]
+
+    /// Тот же набор, что в терминале сайта; считает сервер (Supertrend и MRC — кодом ботов).
+    static let indicatorPresets = [
+        ("ema:20", "EMA 20"), ("ema:50", "EMA 50"), ("ema:200", "EMA 200"), ("bb:20:2", "Bollinger"),
+        ("vwap", "VWAP"), ("st:10:3", "Supertrend"), ("mrc:200", "MRC"), ("donchian:20", "Donchian 20"),
+        ("rsi:14", "RSI"), ("atr:14", "ATR"),
+    ]
+
+    private var indicators: Set<String> { Set(indicatorsRaw.split(separator: ",").map(String.init)) }
+    /// Ключи в порядке списка — одинаковый запрос при одинаковом выборе
+    private var indicatorSpec: String {
+        Self.indicatorPresets.map(\.0).filter(indicators.contains).joined(separator: ",")
+    }
+
+    private func toggle(_ key: String) {
+        var set = indicators
+        if !set.insert(key).inserted { set.remove(key) }
+        indicatorsRaw = Self.indicatorPresets.map(\.0).filter(set.contains).joined(separator: ",")
+    }
 
     private var isOpen: Bool { shown || isFullscreen }
 
@@ -93,9 +114,23 @@ struct TerminalChart: View {
                     .buttonStyle(.plain)
             }
             Spacer()
+            indicatorMenu
             Button { toNow += 1 } label: { Image(systemName: "arrow.right.to.line") }
                 .buttonStyle(.borderless)
         }
+    }
+
+    private var indicatorMenu: some View {
+        Menu {
+            ForEach(Self.indicatorPresets, id: \.0) { key, title in
+                Toggle(title, isOn: Binding(get: { indicators.contains(key) }, set: { _ in toggle(key) }))
+            }
+        } label: {
+            Image(systemName: "chart.line.uptrend.xyaxis")
+                .symbolVariant(indicators.isEmpty ? .none : .circle)
+        }
+        .menuActionDismissBehavior(.disabled)   // можно включить несколько подряд
+        .buttonStyle(.borderless)
     }
 
     @ViewBuilder
@@ -122,7 +157,9 @@ struct TerminalChart: View {
     }
 
     private var source: String { account.exchange == "bitget" ? "bitget" : "bybit" }
-    private var loadKey: String { "\(terminal.symbol)|\(terminal.timeframe)|\(source)|\(isOpen)|\(useTV)" }
+    private var loadKey: String {
+        "\(terminal.symbol)|\(terminal.timeframe)|\(source)|\(isOpen)|\(useTV)|\(indicatorSpec)"
+    }
 
     /// Свеча из потока — только если поток про ту же монету и таймфрейм.
     private var liveBar: MarketFeed.Bar? {
@@ -131,15 +168,17 @@ struct TerminalChart: View {
     }
 
     private func load() async {
-        let symbol = terminal.symbol, tf = terminal.timeframe
+        let symbol = terminal.symbol, tf = terminal.timeframe, spec = indicatorSpec
         do {
             let data = try await APIClient.shared.getData(
-                "/api/terminal/candles?symbol=\(symbol)&timeframe=\(tf)&bars=500&source=\(source)")
-            struct Reply: Decodable { let candles: [MarketFeed.Bar] }
-            struct Page: Encodable { let key: String; let candles: [MarketFeed.Bar] }
+                "/api/terminal/candles?symbol=\(symbol)&timeframe=\(tf)&bars=500&source=\(source)&indicators=\(spec)")
+            struct Reply: Decodable { let candles: [MarketFeed.Bar]; let indicators: [IndicatorLine] }
+            struct Page: Encodable { let key: String; let candles: [MarketFeed.Bar]; let indicators: [IndicatorLine] }
             let reply = try JSONDecoder().decode(Reply.self, from: data)
-            guard symbol == terminal.symbol, tf == terminal.timeframe else { return }
-            candlesJSON = try JSONEncoder().encode(Page(key: "\(symbol)|\(tf)", candles: reply.candles))
+            guard symbol == terminal.symbol, tf == terminal.timeframe, spec == indicatorSpec else { return }
+            // key без индикаторов: включили индикатор — график остаётся там, куда его долистали
+            candlesJSON = try JSONEncoder().encode(Page(key: "\(symbol)|\(tf)", candles: reply.candles,
+                                                        indicators: reply.indicators))
             error = nil
         } catch is CancellationError {
         } catch {
@@ -147,6 +186,16 @@ struct TerminalChart: View {
             self.error = DataStore.message(error)
             if symbol != terminal.symbol || tf != terminal.timeframe { candlesJSON = nil }
         }
+    }
+
+    /// Линия индикатора с сервера: pane — "price" (поверх свечей) или своя панель снизу (RSI, ATR)
+    struct IndicatorLine: Codable {
+        struct Point: Codable { let time: Int; let value: Double }
+        let key: String
+        let name: String
+        let pane: String
+        let color: String?
+        let points: [Point]
     }
 
     // MARK: - Линии
