@@ -1,8 +1,8 @@
 from pybit.unified_trading import HTTP, WebSocket
 from app.core.config import settings
 from typing import Optional, Callable
-import asyncio
 import logging
+from app.core.exchange_pool import run_exchange
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +25,8 @@ class BybitClient:
     async def get_ticker(self, symbol: str) -> dict:
         """Get current ticker price — runs sync pybit call in executor to avoid blocking event loop"""
         try:
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                lambda: self.http_client.get_tickers(category="linear", symbol=symbol)
-            )
+            response = await run_exchange(
+                lambda: self.http_client.get_tickers(category="linear", symbol=symbol))
             if response["retCode"] == 0 and response["result"]["list"]:
                 return response["result"]["list"][0]
             return {}

@@ -1,7 +1,7 @@
 from typing import Dict, List, Optional
 from app.services.bybit import bybit_client
-import asyncio
 import logging
+from app.core.exchange_pool import run_exchange
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +21,7 @@ class BybitMarketDataAdapter:
         if end_ms is not None:
             params["end"] = end_ms
         try:
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(None, lambda: bybit_client.http_client.get_kline(**params))
+            response = await run_exchange(lambda: bybit_client.http_client.get_kline(**params))
             if response["retCode"] != 0:
                 logger.error(f"Bybit klines error for {symbol}: {response}")
                 return []

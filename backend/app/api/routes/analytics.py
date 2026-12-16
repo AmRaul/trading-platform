@@ -22,6 +22,7 @@ from app.core.database import get_db
 from app.domain.market.context import build_market_context
 from app.models import Bot, Order, Position, Review, Trade, User
 from app.schemas.trade import TradeResponse
+from app.core.exchange_pool import run_exchange
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,10 +58,8 @@ async def _derivatives(symbol: str) -> Dict[str, Any]:
     """Funding и open interest Bybit linear (публичные данные)."""
     from app.services.bybit import bybit_client
     out: Dict[str, Any] = {}
-    loop = asyncio.get_event_loop()
     try:
-        t = await loop.run_in_executor(
-            None, lambda: bybit_client.http_client.get_tickers(category="linear", symbol=symbol))
+        t = await run_exchange(lambda: bybit_client.http_client.get_tickers(category="linear", symbol=symbol))
         row = (t.get("result", {}).get("list") or [{}])[0]
         if row.get("fundingRate") not in (None, ""):
             out["funding_rate_pct"] = round(float(row["fundingRate"]) * 100, 4)
@@ -71,7 +70,7 @@ async def _derivatives(symbol: str) -> Dict[str, Any]:
     except Exception as e:
         logger.warning(f"[analytics] tickers {symbol}: {e}")
     try:
-        oi = await loop.run_in_executor(None, lambda: bybit_client.http_client.get_open_interest(
+        oi = await run_exchange(lambda: bybit_client.http_client.get_open_interest(
             category="linear", symbol=symbol, intervalTime="1d", limit=8))
         rows = oi.get("result", {}).get("list") or []
         if len(rows) >= 2:  # от новой к старой

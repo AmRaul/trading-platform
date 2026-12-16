@@ -43,6 +43,7 @@ from app.models.cryptorg_account import CryptorgAccount
 from app.models.exchange_account import ExchangeAccount
 from app.services.cryptorg import get_cryptorg_client
 from app.application.key_check import bitget_key_refusal, refuse
+from app.application import terminal_state_cache
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -138,6 +139,8 @@ class journal:
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
+        # счёт мог измениться (даже при ошибке биржи) — следующий /state без кэша
+        terminal_state_cache.drop((self.exchange, self.account.id))
         res = self.result or {}
         if self.result is not None:
             ok, err = bool(res.get("success")), res.get("error")
@@ -256,11 +259,15 @@ async def delete_account(exchange: str, account_id: int, db: AsyncSession = Depe
 async def state(exchange: str, account_id: int, db: AsyncSession = Depends(get_db),
                 current_user: User = Depends(get_current_user)):
     """Баланс, открытые позиции и активные ордера счёта. Позиции ботов помечены — их терминал не трогает."""
-    acc = await _account(db, current_user, exchange, account_id)
-    ex = terminal_for(exchange, acc)
-    try:
-        bal, pos, orders = await asyncio.wait_for(
+    acc = await _account(db, current_user, exchange, account_id)   # чужой счёт — 404 до кэша
+
+    async def fetch():
+        ex = terminal_for(exchange, acc)
+        return await asyncio.wait_for(
             asyncio.gather(ex.wallet_balance(), ex.open_positions(), ex.open_orders()), STATE_TIMEOUT_SEC)
+
+    try:
+        bal, pos, orders = await terminal_state_cache.get((exchange, acc.id), fetch)
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="биржа не ответила")
     if not pos.get("ok"):
@@ -273,14 +280,14 @@ async def state(exchange: str, account_id: int, db: AsyncSession = Depends(get_d
     for b in bots:
         for s in (("LONG", "SHORT") if b.side == "NEUTRAL" else (b.side,)):
             managed[(b.symbol, s)] = {"bot_id": b.id, "name": b.name}
-    for p in pos["positions"]:
-        p["bot"] = managed.get((p["symbol"], p["side"]))
+    # ответ биржи общий для всех экранов счёта — не меняем его, а собираем копии
+    positions = [{**p, "bot": managed.get((p["symbol"], p["side"]))} for p in pos["positions"]]
     return {
         "account": {"id": acc.id, "name": acc.name, "exchange": exchange,
                     "testnet": bool(getattr(acc, "testnet", False))},
         "balance": bal if bal.get("ok") else None,
         "balance_error": None if bal.get("ok") else bal.get("error"),
-        "positions": pos["positions"],
+        "positions": positions,
         "orders": orders.get("orders", []) if orders.get("ok") else [],
         "orders_error": None if orders.get("ok") else orders.get("error"),
         "bot_managed": [{"symbol": k[0], "side": k[1], **v} for k, v in managed.items()],

@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from decimal import Decimal, ROUND_DOWN
 from typing import Dict, Optional, Tuple
@@ -6,6 +5,7 @@ from typing import Dict, Optional, Tuple
 from pybit.unified_trading import HTTP
 
 from app.adapters import bybit_clock
+from app.core.exchange_pool import run_exchange
 
 logger = logging.getLogger(__name__)
 
@@ -162,8 +162,7 @@ class BybitExecutorAdapter:
         return f"не удалось выставить плечо {lev}x на Bybit: {msg}"
 
     async def _run(self, fn):
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, fn)
+        return await run_exchange(fn)
 
     def _side(self, side: str) -> str:
         return "Buy" if side.lower() == "long" else "Sell"

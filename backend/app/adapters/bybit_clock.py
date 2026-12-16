@@ -15,6 +15,7 @@ import logging
 import time
 import urllib.request
 from typing import Callable, Optional
+from app.core.exchange_pool import run_exchange
 
 logger = logging.getLogger(__name__)
 
@@ -77,5 +78,5 @@ def install() -> None:
 
 async def resync_loop() -> None:
     while True:
-        await asyncio.get_running_loop().run_in_executor(None, sync)
+        await run_exchange(sync)
         await asyncio.sleep(RESYNC_SEC)
