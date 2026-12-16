@@ -65,6 +65,8 @@ async def lifespan(app: FastAPI):
     yield
 
     clock_task.cancel()
+    from app.api.routes.websocket import account_streams
+    await account_streams.close_all()   # личные потоки счетов терминала
     await event_relay.stop()
     await status_publisher.stop()
     await command_consumer.stop()

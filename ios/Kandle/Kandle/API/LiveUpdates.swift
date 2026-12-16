@@ -5,7 +5,9 @@ import Observation
 ///
 /// Что приходит:
 /// - `price_update` — цена монеты, на которую подписались (для живого PnL открытых позиций);
-/// - события ботов: вход, добор, сдвиг стопа трейлингом, закрытие — по ним экраны перечитывают данные.
+/// - события ботов: вход, добор, сдвиг стопа трейлингом, закрытие — по ним экраны перечитывают данные;
+/// - `account_changed` — на счёте, открытом в терминале, что-то изменилось (ордер, сделка, позиция,
+///   баланс): сервер держит личный поток биржи, терминал сразу перечитывает /state.
 ///
 /// Протокол: подключились → первым сообщением {"type":"auth","token":…} → сервер отвечает "authenticated"
 /// → шлём {"type":"subscribe_price","symbol":…}. Токен не в адресе: адреса пишутся в логи nginx.
@@ -18,11 +20,17 @@ final class LiveUpdates {
     private(set) var prices: [String: Double] = [:]
     /// Растёт на каждое событие бота — экраны следят за ним через `.onChange` и перечитывают данные.
     private(set) var botsVersion = 0
+    /// Растёт на каждое изменение счёта терминала — терминал перечитывает /state.
+    private(set) var accountVersion = 0
+    /// Личный поток биржи по счёту терминала жив — опрос /state можно делать редко.
+    private(set) var accountLive = false
 
     private let url = URL(string: "wss://kandle.tech/api/ws")!
     private var task: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
     private var symbols: Set<String> = []
+    /// Счёт, открытый в терминале: биржа и id. Повторяем после переподключения.
+    private var watchedAccount: (exchange: String, id: Int)?
     private var pendingPrices: [String: Double] = [:]
     private var flushScheduled = false
 
@@ -40,6 +48,7 @@ final class LiveUpdates {
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         status = .offline
+        accountLive = false
     }
 
     /// Нужны цены этих монет. Подписки копятся и повторяются после переподключения.
@@ -48,6 +57,28 @@ final class LiveUpdates {
             symbols.insert(symbol)
             if status == .online { send(["type": "subscribe_price", "symbol": symbol]) }
         }
+    }
+
+    /// Терминал открыл счёт ("bybit-3"); nil — закрыл.
+    func watchAccount(_ key: String?) {
+        if let old = watchedAccount {
+            if status == .online { send(["type": "unwatch_account", "exchange": old.exchange, "account_id": old.id]) }
+        }
+        accountLive = false
+        watchedAccount = nil
+        guard let key, let dash = key.lastIndex(of: "-"), let id = Int(key[key.index(after: dash)...]) else { return }
+        watchedAccount = (String(key[..<dash]), id)
+        sendWatch()
+    }
+
+    private func sendWatch() {
+        guard status == .online, let a = watchedAccount else { return }
+        send(["type": "watch_account", "exchange": a.exchange, "account_id": a.id])
+    }
+
+    private func isWatched(_ json: [String: Any]) -> Bool {
+        guard let a = watchedAccount else { return false }
+        return json["exchange"] as? String == a.exchange && json["account_id"] as? Int == a.id
     }
 
     // MARK: - Живой PnL
@@ -71,6 +102,7 @@ final class LiveUpdates {
             let authenticated = await connectOnce()
             if Task.isCancelled { break }
             status = .offline
+            accountLive = false   // без нашего сокета событий счёта не будет — терминал опрашивает чаще
             // не пустили — скорее всего, истёк токен: обновим перед следующей попыткой
             if !authenticated { _ = await APIClient.shared.refresh() }
             delay = authenticated ? 1 : min(delay * 2, 30)   // при ошибках ждём дольше: 2, 4, 8… до 30 с
@@ -108,7 +140,12 @@ final class LiveUpdates {
                 authenticated = true
                 status = .online
                 for symbol in symbols { send(["type": "subscribe_price", "symbol": symbol]) }
+                sendWatch()
                 botsVersion += 1   // пока были офлайн, могло что-то случиться — перечитать
+            case "account_changed":
+                if isWatched(json) { accountVersion += 1 }
+            case "account_stream":
+                if isWatched(json) { accountLive = json["live"] as? Bool ?? false }
             case "price_update":
                 if let symbol = json["symbol"] as? String, let price = json["price"] as? Double {
                     bufferPrice(symbol, price)

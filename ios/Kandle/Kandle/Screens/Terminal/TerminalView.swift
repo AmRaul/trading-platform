@@ -10,6 +10,7 @@ import SwiftUI
 struct TerminalView: View {
     @Environment(DataStore.self) private var store
     @Environment(TerminalStore.self) private var terminal
+    @Environment(LiveUpdates.self) private var live
     @Environment(\.scenePhase) private var scenePhase
 
     enum Section: String, CaseIterable { case positions = "Позиции", orders = "Ордера", history = "История", journal = "Журнал" }
@@ -36,6 +37,10 @@ struct TerminalView: View {
         .onChange(of: shouldPoll, initial: true) { _, on in
             if on { terminal.startPolling() } else { terminal.stopPolling() }
         }
+        // личный поток биржи по счёту — только пока терминал на виду (сервер закроет его через минуту)
+        .onChange(of: shouldPoll ? terminal.accountKey : nil, initial: true) { _, key in live.watchAccount(key) }
+        .onChange(of: live.accountVersion) { Task { await terminal.refresh() } }
+        .onChange(of: live.accountLive, initial: true) { _, on in terminal.streamLive = on }
         .task(id: terminal.isUnlocked) {
             guard terminal.isUnlocked else { return }
             await store.loadAccounts()
