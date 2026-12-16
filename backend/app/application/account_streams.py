@@ -9,13 +9,13 @@
 {"type": "account_stream", ..., "live": true|false} — жив ли поток: пока жив, терминал опрашивает
 /state редко (запасной путь), иначе — как раньше, часто.
 Все смотрящие ушли — поток закрывается через IDLE_STOP_SEC (переключение экрана его не рвёт).
-Только процесс api: trader и боты этим не пользуются.
+Только процесс api: trader и боты этим не пользуются. Сам поток (с ключом) держит шлюз бирж
+(gateway/streams.run_remote); в роли all — прямо в процессе (run_local).
 """
 import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Dict, Hashable, Optional, Set, Tuple
 
-from app.adapters import private_streams
 from app.application import terminal_state_cache
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,11 @@ MAX_WATCHED_PER_CONNECTION = 5
 
 Key = Tuple[str, int]                       # (exchange, account_id)
 Notify = Callable[[Any, dict], Awaitable[None]]   # (websocket, сообщение)
+
+
+def _default_runner():
+    from app.gateway import client, streams
+    return streams.run_remote if client.remote() else streams.run_local
 
 
 class _Stream:
@@ -39,9 +44,9 @@ class _Stream:
 
 
 class AccountStreams:
-    def __init__(self, notify: Notify, runner=private_streams.run):
+    def __init__(self, notify: Notify, runner=None):
         self._notify = notify
-        self._run = runner
+        self._run = runner or _default_runner()
         self._streams: Dict[Key, _Stream] = {}
 
     # ---------- подписки ----------
@@ -49,8 +54,7 @@ class AccountStreams:
     def watched_by(self, ws) -> int:
         return sum(1 for s in self._streams.values() if ws in s.listeners)
 
-    async def watch(self, ws, key: Key, ident: Hashable,
-                    make_protocol: Callable[[], private_streams.Protocol]) -> None:
+    async def watch(self, ws, key: Key, ident: Hashable, user_id: int) -> None:
         """ident — что-то, что меняется вместе с ключом (зашифрованные ключ и секрет): ключ сменили —
         поток перезапускается с новым."""
         s = self._streams.get(key)
@@ -61,7 +65,7 @@ class AccountStreams:
             s = _Stream(key, ident)
             self._streams[key] = s
             label = f"{key[0]}:{key[1]}"
-            s.task = asyncio.create_task(self._run(make_protocol, lambda: self._on_event(s),
+            s.task = asyncio.create_task(self._run(key, user_id, lambda: self._on_event(s),
                                                    lambda live: self._on_live(s, live), label))
         if s.stop_timer:
             s.stop_timer.cancel()

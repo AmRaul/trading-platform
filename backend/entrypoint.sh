@@ -1,9 +1,9 @@
 #!/bin/bash
 set -e
 
-if [ "${ROLE:-all}" = "trader" ]; then
+if [ "${ROLE:-all}" = "trader" ] || [ "${ROLE:-all}" = "gateway" ]; then
   # Миграции делает только api (одновременный alembic из двух контейнеров опасен).
-  # trader ждёт, пока схема догонит его код.
+  # trader и шлюз бирж ждут, пока схема догонит их код.
   echo "Waiting for database migrations (run by api)..."
   for i in $(seq 1 90); do
     head=$(alembic heads 2>/dev/null | awk '{print $1}' | head -1)

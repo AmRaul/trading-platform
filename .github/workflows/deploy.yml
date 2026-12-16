@@ -379,6 +379,20 @@ jobs:
               sleep 4
             done
 
+            # шлюз бирж (ключи — только в нём) отмечается в Redis каждые 5 с
+            echo "Waiting for exchange gateway..."
+            for i in $(seq 1 30); do
+              if [ "$(docker compose exec -T redis redis-cli exists gw:alive)" = "1" ]; then
+                echo "Gateway alive"; break
+              fi
+              if [ "$i" = 30 ]; then
+                docker compose ps
+                docker compose logs --tail=100 gateway
+                exit 1
+              fi
+              sleep 4
+            done
+
             docker compose ps
             docker image prune -af --filter "until=168h" >/dev/null
             echo "Deployed ${TAG}"

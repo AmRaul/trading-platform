@@ -8,8 +8,8 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models import User
 from app.models.cryptorg_account import CryptorgAccount
-from app.core.encryption import encrypt, decrypt
-from app.application.key_check import bybit_key_refusal, refuse
+from app.application.key_check import refuse
+from app.gateway.client import RemoteAdapter, call as gateway_call
 
 router = APIRouter()
 
@@ -26,6 +26,21 @@ class AccountUpdate(BaseModel):
     webhook_url: Optional[str] = None
     api_key: Optional[str] = None
     api_secret: Optional[str] = None
+
+
+async def _webhook_tails(user_id: int, accounts) -> list:
+    """Хвосты вебхуков для подсказок — у шлюза бирж (у api ключа шифрования нет)."""
+    if not accounts:
+        return []
+    return await gateway_call("keys.tails", user_id=user_id, items=[
+        {"exchange": "cryptorg", "account_id": a.id, "field": "webhook_url"} for a in accounts])
+
+
+def _reader(account):
+    """Ключ Bybit «только чтение» счёта Cryptorg — через шлюз; None — ключа нет."""
+    if not account.api_key or not account.api_secret:
+        return None
+    return RemoteAdapter("reader", "cryptorg", account.id, account.user_id, timeout=65)
 
 
 class AccountResponse(BaseModel):
@@ -48,15 +63,16 @@ async def get_accounts(
         select(CryptorgAccount).where(CryptorgAccount.user_id == current_user.id)
     )
     accounts = result.scalars().all()
+    tails = await _webhook_tails(current_user.id, accounts)
     return [
         AccountResponse(
             id=a.id,
             name=a.name,
-            webhook_url_hint="..." + decrypt(a.webhook_url)[-8:],
+            webhook_url_hint="..." + tail,
             has_api_key=bool(a.api_key),
             has_api_secret=bool(a.api_secret),
         )
-        for a in accounts
+        for a, tail in zip(accounts, tails)
     ]
 
 
@@ -66,14 +82,18 @@ async def create_account(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if data.api_key and data.api_secret:  # ключ Bybit счёта Cryptorg — те же правила, что у ключей Bybit
-        refuse(await bybit_key_refusal(data.api_key.strip(), data.api_secret.strip()))
+    # ключ Bybit счёта Cryptorg — те же правила, что у ключей Bybit; проверка и шифрование — в шлюзе
+    prepared = await gateway_call("keys.prepare", timeout=40, exchange="cryptorg", user_id=current_user.id,
+                                  values={"webhook_url": data.webhook_url, "api_key": data.api_key or None,
+                                          "api_secret": data.api_secret or None})
+    refuse(prepared["refusal"])
+    sealed = prepared["sealed"]
     account = CryptorgAccount(
         user_id=current_user.id,
         name=data.name,
-        webhook_url=encrypt(data.webhook_url),
-        api_key=encrypt(data.api_key) if data.api_key else None,
-        api_secret=encrypt(data.api_secret) if data.api_secret else None,
+        webhook_url=sealed["webhook_url"],
+        api_key=sealed.get("api_key"),
+        api_secret=sealed.get("api_secret"),
     )
     db.add(account)
     await db.commit()
@@ -81,7 +101,7 @@ async def create_account(
     return AccountResponse(
         id=account.id,
         name=account.name,
-        webhook_url_hint="..." + data.webhook_url[-8:],
+        webhook_url_hint="..." + prepared["tails"].get("webhook_url", ""),
         has_api_key=bool(data.api_key),
         has_api_secret=bool(data.api_secret),
     )
@@ -104,24 +124,28 @@ async def update_account(
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    if data.api_key is not None or data.api_secret is not None:
-        key = data.api_key if data.api_key is not None else (decrypt(account.api_key) if account.api_key else "")
-        secret = data.api_secret if data.api_secret is not None else (decrypt(account.api_secret) if account.api_secret else "")
-        if key.strip() and secret.strip():
-            refuse(await bybit_key_refusal(key.strip(), secret.strip()))
+    tail = None
+    if data.webhook_url is not None or data.api_key is not None or data.api_secret is not None:
+        # итоговый ключ Bybit (новый или сохранённый) проверяет и шифрует шлюз бирж
+        prepared = await gateway_call("keys.prepare", timeout=40, exchange="cryptorg", user_id=current_user.id,
+                                      account_id=account.id,
+                                      values={"webhook_url": data.webhook_url, "api_key": data.api_key,
+                                              "api_secret": data.api_secret})
+        refuse(prepared["refusal"])
+        sealed = prepared["sealed"]
+        for field in ("webhook_url", "api_key", "api_secret"):
+            if field in sealed:
+                setattr(account, field, sealed[field])   # пустая строка — ключ убрали (None)
+        tail = prepared["tails"].get("webhook_url", "")
 
     if data.name is not None:
         account.name = data.name
-    if data.webhook_url is not None:
-        account.webhook_url = encrypt(data.webhook_url)
-    if data.api_key is not None:
-        account.api_key = encrypt(data.api_key)
-    if data.api_secret is not None:
-        account.api_secret = encrypt(data.api_secret)
 
     await db.commit()
     await db.refresh(account)
-    webhook_hint = "..." + decrypt(account.webhook_url)[-8:]
+    if tail is None:
+        tail = (await _webhook_tails(current_user.id, [account]))[0]
+    webhook_hint = "..." + tail
     return AccountResponse(
         id=account.id,
         name=account.name,
@@ -160,8 +184,6 @@ async def check_account(
 ):
     """Проверить ключ Bybit счёта Cryptorg: работает ли и какие позиции видны.
     С рабочим ключом бот подтверждает каждый ордер позицией на бирже."""
-    from app.adapters.executor_factory import cryptorg_reader
-
     result = await db.execute(
         select(CryptorgAccount).where(
             CryptorgAccount.id == account_id,
@@ -171,7 +193,7 @@ async def check_account(
     account = result.scalar_one_or_none()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    reader = cryptorg_reader(account)
+    reader = _reader(account)
     if not reader:
         return {"ok": False, "error": "Ключ Bybit не задан — ордера Cryptorg не проверяются"}
     return await reader.check_key()
@@ -191,14 +213,13 @@ async def account_exchange(
     """Счёт Cryptorg глазами биржи (ключ Bybit «только чтение»): все открытые позиции и
     закрытые сделки за days дней, включая ручные. bot — какой бот ведёт/вёл сделку
     (None — не наш бот: вручную или другой бот Cryptorg). Ничего не меняет."""
-    from app.adapters.executor_factory import cryptorg_reader
     from app.models import Bot, Position, Trade
 
     account = (await db.execute(select(CryptorgAccount).where(
         CryptorgAccount.id == account_id, CryptorgAccount.user_id == current_user.id))).scalar_one_or_none()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    reader = cryptorg_reader(account)
+    reader = _reader(account)
     if not reader:
         return {"ok": False, "error": "Ключ Bybit не задан — счёт не виден"}
     data = await reader.account_overview(days=days)

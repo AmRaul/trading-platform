@@ -1,7 +1,10 @@
-"""Роль процесса: all | trader | api (см. Settings.ROLE)."""
+"""Роль процесса: all | trader | api | gateway (см. Settings.ROLE).
+
+gateway — шлюз бирж (python -m app.gateway): держит ключ шифрования и выполняет для api всё,
+где нужен ключ биржи. У api ключа шифрования нет."""
 from app.core.config import settings
 
-ROLES = ("all", "trader", "api")
+ROLES = ("all", "trader", "api", "gateway")
 
 
 def role() -> str:

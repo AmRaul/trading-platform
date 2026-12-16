@@ -8,7 +8,6 @@ import logging
 import re
 from typing import Optional
 
-from app.adapters import private_streams
 from app.application.account_streams import AccountStreams, MAX_WATCHED_PER_CONNECTION
 
 logger = logging.getLogger(__name__)
@@ -53,18 +52,11 @@ account_streams = AccountStreams(notify=_send_to)
 
 
 def stream_source(exchange: str, acc):
-    """(ident, make_protocol) для личного потока счёта или None — потока нет (нет ключа чтения).
-    Cryptorg торгует на Bybit: поток — по ключу чтения Bybit этого счёта."""
-    from app.core.encryption import decrypt
-    if exchange == "bitget":
-        ident = (acc.api_key, acc.api_secret, acc.passphrase)
-        return ident, lambda: private_streams.bitget_protocol(
-            decrypt(acc.api_key), decrypt(acc.api_secret), decrypt(acc.passphrase or ""))
+    """ident потока счёта (меняется вместе с ключом — поток перезапустится) или None — потока нет
+    (Cryptorg без ключа чтения Bybit). Ключи здесь не расшифровываются: поток держит шлюз бирж."""
     if not acc.api_key or not acc.api_secret:
         return None
-    testnet = bool(getattr(acc, "testnet", False))
-    ident = (acc.api_key, acc.api_secret, testnet)
-    return ident, lambda: private_streams.bybit_protocol(decrypt(acc.api_key), decrypt(acc.api_secret), testnet)
+    return (acc.api_key, acc.api_secret, getattr(acc, "passphrase", None), bool(getattr(acc, "testnet", False)))
 
 
 async def watch_account(data: dict, websocket: WebSocket, user) -> None:
@@ -83,12 +75,12 @@ async def watch_account(data: dict, websocket: WebSocket, user) -> None:
             acc = await _account(db, user, exchange, account_id)
     except HTTPException:
         return
-    source = stream_source(exchange, acc)
-    if source is None:
+    ident = stream_source(exchange, acc)
+    if ident is None:
         await manager.send_personal_message(
             {"type": "account_stream", "exchange": exchange, "account_id": account_id, "live": False}, websocket)
         return
-    await account_streams.watch(websocket, key, *source)
+    await account_streams.watch(websocket, key, ident, user.id)
 
 
 async def authenticate(websocket: WebSocket):

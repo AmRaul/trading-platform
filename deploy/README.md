@@ -52,9 +52,16 @@ Stop bots in the UI first, then:
 docker exec trading_postgres pg_dump -U <user> -Fc trading_db > trading.dump
 # copy to new server, after the first deploy:
 docker exec -i trading_postgres pg_restore -U <user> -d trading_db --clean --if-exists < trading.dump
-docker compose restart backend trader
+docker compose restart backend trader gateway
 ```
 Then add the new server IP to the Bybit API-key whitelist.
+
+## Exchange keys: gateway
+`ENCRYPTION_KEY` lives only in `trader` (bots) and `gateway` (exchange gateway, `python -m app.gateway`).
+`backend` (api, internet-facing) runs with an empty `ENCRYPTION_KEY` and sends everything that needs an
+exchange key (terminal, portfolio, key checks and encryption, private streams) to the gateway through
+Redis (`gw:req` / `gw:res:<id>`, heartbeat `gw:alive`). The gateway has no HTTP port.
+If the gateway is down, the terminal and account pages answer 503; bots keep trading (they are in `trader`).
 
 ## Rollback
 Every image is also tagged `sha-<commit>`. Re-run the workflow for an older commit, or on the server
