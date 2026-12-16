@@ -18,7 +18,7 @@ from app.adapters.bybit_market_data import BybitMarketDataAdapter
 from app.api.deps import get_current_user
 from app.application.monitoring.bots_health import assess_bot
 from app.application.monitoring.reconcile_position import ReconcilePositionUseCase
-from app.core.database import get_db
+from app.core.database import get_db, release
 from app.domain.market.context import build_market_context
 from app.models import Bot, Order, Position, Review, Trade, User
 from app.schemas.trade import TradeResponse
@@ -330,7 +330,9 @@ async def bots_chart(
         raise HTTPException(status_code=400, detail=f"timeframe: один из {sorted(CHART_TIMEFRAMES)}")
     to_ms = _ms(until) or int(time.time() * 1000)
     from_ms = to_ms - hours * 3_600_000
-    chart = await build_chart(BybitMarketDataAdapter(), sym, tf, from_ms, to_ms, bot_dicts)
+    from app.application.candle_cache import CachedBybitCandles
+    await release(db)   # свечи и расчёт сигналов — без соединения базы
+    chart = await build_chart(CachedBybitCandles(BybitMarketDataAdapter()), sym, tf, from_ms, to_ms, bot_dicts)
     if not chart["candles"]:
         raise HTTPException(status_code=404, detail=f"Нет свечей Bybit для {sym}")
     since = datetime.fromtimestamp(chart["from"], tz=timezone.utc)

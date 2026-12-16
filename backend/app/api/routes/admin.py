@@ -287,6 +287,7 @@ async def reset_password(user_id: int, db: AsyncSession = Depends(get_db), admin
     from app.core.security import get_password_hash
     user = await _target(db, user_id, admin)
     temp = "Kt" + secrets.token_urlsafe(9) + "7#"  # подходит под требования к паролю
-    user.hashed_password = get_password_hash(temp)
+    from starlette.concurrency import run_in_threadpool
+    user.hashed_password = await run_in_threadpool(get_password_hash, temp)
     await db.commit()
     return {"id": user.id, "temporary_password": temp}
