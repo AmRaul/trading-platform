@@ -52,6 +52,8 @@ async def lifespan(app: FastAPI):
         logger.info("Active strategies restored")
         signal_scheduler.start()
         exchange_watch.start()
+        from app.services.bot_streams import bot_streams
+        bot_streams.start()   # личные потоки Bybit: закрытие позиции на бирже — сразу
         # личный Telegram: привязка чатов (/start <код>) и алерты пользователям по их ботам —
         # в одном экземпляре (getUpdates двух процессов конфликтует)
         telegram_bot.start()
@@ -74,6 +76,8 @@ async def lifespan(app: FastAPI):
         await user_alerts.stop()
         await telegram_bot.stop()
         await exchange_watch.stop()
+        from app.services.bot_streams import bot_streams
+        await bot_streams.stop()
         await signal_scheduler.stop()
     await price_stream_manager.stop()
     if role() == "trader":
