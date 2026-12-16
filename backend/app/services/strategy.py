@@ -33,6 +33,10 @@ def _has_atr_stop(config) -> bool:
 
 # Как часто сверять открытую позицию с биржей (get_open_position_size)
 RECONCILE_INTERVAL_SEC = 60
+# ...пока жив личный поток счёта (bot_streams): закрытие на бирже он сообщает сам, сверка — страховка
+RECONCILE_LIVE_SEC = 300
+# Своя операция только что была — поток «на бирже пусто» проверим чуть позже (REST мог не догнать)
+FLAT_HINT_GRACE_SEC = 5
 # Биржа не подтвердила закрытие — пауза перед повтором (позиция остаётся под управлением)
 CLOSE_RETRY_SEC = 15
 # Добор не исполнился — пауза перед новой попыткой: команда могла исполниться с опозданием,
@@ -82,6 +86,7 @@ class StrategyEngine:
     """
 
     straddle = None  # StraddleRunner для bot_type=straddle
+    _flat_hint = False  # личный поток: «на бирже пусто» (см. exchange_reports_flat)
     _fixed_db: Optional[AsyncSession] = None
     _op_db: Optional[AsyncSession] = None
     # повтор неподтверждённого закрытия / пауза после неисполненного добора (см. CLOSE_RETRY_SEC)
@@ -107,6 +112,7 @@ class StrategyEngine:
         self._last_tick_log = 0.0
         self._executor = None
         self._last_reconcile = time.time()
+        self._flat_hint = False   # личный поток: на бирже позиции нет — сверить на ближайшем тике
         self._close_retry_at = 0.0
         self._pending_close: Optional[str] = None  # причина закрытия, которое биржа не подтвердила
         self._add_retry_at = 0.0
@@ -361,6 +367,8 @@ class StrategyEngine:
             result = await self._open_uc.execute(self.bot, self.calculator, self.db)
             if result["success"]:
                 self.position = result.pop("position")
+                # новая позиция: старый сигнал потока «пусто» не про неё, REST догонит через пару секунд
+                self._flat_hint, self._last_reconcile = False, time.time()
                 self.bot.limit_entry_price = None
                 self.bot.state = BotState.PYRAMIDING
                 await self.db.commit()
@@ -422,6 +430,10 @@ class StrategyEngine:
             )
 
         try:
+            # личный поток сообщил «на бирже пусто» — сверка раньше стопа: позицию закрыла биржа,
+            # закрывающий ордер слать некуда, а цена выхода — с биржи
+            if self._flat_hint and not self._is_closing and await self._reconcile_with_exchange(current_price):
+                return
             if self._is_closing or not self.position or not self.position.is_open:
                 return
             if self._pending_close:
@@ -491,12 +503,26 @@ class StrategyEngine:
         except Exception as e:
             logger.error(f"[ERROR] on_price_update bot={self.bot_id}: {e}", exc_info=True)
 
+    def exchange_reports_flat(self) -> None:
+        """Личный поток биржи: позиции бота на бирже нет. Сверка — на ближайшем тике (bot_streams)."""
+        self._flat_hint = True
+
     async def _reconcile_with_exchange(self, current_price: float) -> bool:
-        """Раз в RECONCILE_INTERVAL_SEC сверяет позицию с биржей. Если на бирже
-        её уже нет — закрывает сделку у себя. True, если позиция закрыта."""
+        """Сверяет позицию с биржей: по сигналу личного потока сразу, иначе раз в RECONCILE_INTERVAL_SEC
+        (RECONCILE_LIVE_SEC, пока поток жив). Если на бирже её уже нет — закрывает сделку у себя
+        по цене исполнения с биржи (если поток её видел) или по текущей. True, если позиция закрыта."""
+        from app.services.bot_streams import bot_streams
+
         now = time.time()
-        if now - self._last_reconcile < RECONCILE_INTERVAL_SEC or not self._executor:
+        if not self._executor:
             return False
+        since = now - self._last_reconcile
+        if self._flat_hint:
+            if since < FLAT_HINT_GRACE_SEC:
+                return False          # своя операция только что — сигнал остаётся, проверим чуть позже
+        elif since < (RECONCILE_LIVE_SEC if bot_streams.live(self.bot) else RECONCILE_INTERVAL_SEC):
+            return False
+        self._flat_hint = False
         self._last_reconcile = now
         try:
             size = await self._executor.get_open_position_size(self.bot.symbol, self.bot.side)
@@ -505,11 +531,12 @@ class StrategyEngine:
             return False
         if size is None or size > 0:
             return False
+        exit_price = bot_streams.exit_price(self.bot) or current_price
         logger.warning(
             f"[EXCHANGE_CLOSED] bot={self.bot_id} {self.bot.symbol} {self.bot.side} — "
-            f"no position on exchange, closing locally @ {current_price}"
+            f"no position on exchange, closing locally @ {exit_price} (last price {current_price})"
         )
-        await self._close_position(current_price, "EXCHANGE_CLOSED", send_to_exchange=False)
+        await self._close_position(exit_price, "EXCHANGE_CLOSED", send_to_exchange=False)
         return True
 
     @_in_session
@@ -557,6 +584,8 @@ class StrategyEngine:
             return {"success": False, "error": str(e)}
         finally:
             self._is_closing = False
+            if not (self.position and self.position.is_open):
+                self._flat_hint = False   # «пусто» от собственного закрытия — уже не нужно
 
     @_in_session
     async def signal_exit(self, fallback_price: float) -> Dict:

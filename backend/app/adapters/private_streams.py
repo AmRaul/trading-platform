@@ -146,9 +146,10 @@ async def _pinger(ws, proto: Protocol) -> None:
 
 
 async def run(make_protocol: Callable[[], Protocol], on_event: Callable[[], None],
-              on_live: Callable[[bool], None], label: str) -> None:
+              on_live: Callable[[bool], None], label: str,
+              on_message: Optional[Callable[[dict], None]] = None) -> None:
     """Держит поток, пока задачу не отменят. make_protocol вызывается на каждое подключение —
-    метка времени входа всегда свежая."""
+    метка времени входа всегда свежая. on_message — само событие (JSON) тем, кому мало «что-то изменилось»."""
     delay = 1.0
     while True:
         try:
@@ -168,6 +169,13 @@ async def run(make_protocol: Callable[[], Protocol], on_event: Callable[[], None
                         text = raw if isinstance(raw, str) else raw.decode(errors="ignore")
                         if proto.is_event(text):
                             on_event()
+                            if on_message:
+                                msg = _json(text)
+                                if msg:
+                                    try:
+                                        on_message(msg)
+                                    except Exception as e:   # чужая ошибка не рвёт поток
+                                        logger.error("private stream %s: handler: %s", label, e, exc_info=True)
                         elif '"success":false' in text or '"event":"error"' in text:
                             logger.warning("private stream %s: %s", label, text[:200])   # напр. отказ подписки
                 finally:
