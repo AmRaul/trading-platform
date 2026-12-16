@@ -28,7 +28,7 @@ from app.adapters.bybit_market_data import BybitMarketDataAdapter
 from app.adapters.bitget_terminal import BitgetTerminalAdapter, bitget_klines
 from app.adapters.cryptorg_terminal import CAPABILITIES as CRYPTORG_CAPS
 from app.api.deps import get_current_user
-from app.core.database import get_db
+from app.core.database import get_db, release
 from app.domain.indicators.standard import INDICATORS, compute
 from app.domain.signals.chart_series import INTERVAL_MS
 from app.domain.terminal.orders import OrderRequest, validate_stops
@@ -77,6 +77,7 @@ async def _account(db: AsyncSession, user: User, exchange: str, account_id: int)
     acc = (await db.execute(q)).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=404, detail="Аккаунт не найден")
+    await release(db)   # дальше роут ждёт биржу — соединение базы ему на это время не нужно
     return acc
 
 

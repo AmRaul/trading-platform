@@ -2,8 +2,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sess
 from sqlalchemy.orm import declarative_base
 from app.core.config import settings
 
-# Create async engine
-engine = create_async_engine(settings.DATABASE_URL, echo=False, future=True)
+# Пул: 10 постоянных + 10 запасных на процесс (api, trader, шлюз — каждый свой; Postgres держит 100).
+# pool_pre_ping — после рестарта Postgres мёртвые соединения не отдаются запросам.
+engine = create_async_engine(settings.DATABASE_URL, echo=False, future=True,
+                             pool_size=10, max_overflow=10, pool_timeout=15, pool_pre_ping=True)
 
 # Create async session factory
 AsyncSessionLocal = async_sessionmaker(
@@ -16,6 +18,16 @@ AsyncSessionLocal = async_sessionmaker(
 
 # Base class for models
 Base = declarative_base()
+
+
+async def release(db: AsyncSession) -> None:
+    """Вернуть соединение в пул до долгого ожидания (биржа, шлюз бирж).
+
+    Сессия держит соединение до конца транзакции: роут, который прочитал счёт и ждёт биржу 0,3–10 с,
+    занимал его всё это время — на нагрузочном тесте 15 таких запросов выбирали весь пул, и вставали
+    даже запросы без биржи. Загруженные объекты остаются (expire_on_commit=False), следующий запрос
+    к базе возьмёт соединение заново."""
+    await db.commit()
 
 
 async def get_db() -> AsyncSession:

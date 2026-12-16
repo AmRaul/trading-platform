@@ -6,6 +6,8 @@ from app.api.deps import access_denied_reason, get_current_user, is_admin
 from app.core import login_limiter
 from app.core.database import get_db
 from app.core.config import settings
+# bcrypt ~0,2 с процессора: в главном цикле он замораживал весь api на время каждого входа
+from starlette.concurrency import run_in_threadpool
 from app.core.security import (verify_password, get_password_hash, create_access_token,
                                create_refresh_token, decode_token, password_fingerprint)
 from app.models import User
@@ -70,7 +72,7 @@ async def register(user_data: UserCreate, request: Request, response: Response,
                                 detail="Регистрация временно закрыта: много заявок ждут одобрения. Попробуйте позже")
 
     # Create user
-    hashed_password = get_password_hash(user_data.password)
+    hashed_password = await run_in_threadpool(get_password_hash, user_data.password)
     user = User(username=user_data.username, hashed_password=hashed_password)
     user.approved = is_admin(user)
 
@@ -99,7 +101,7 @@ async def login(user_data: UserLogin, request: Request, response: Response,
     result = await db.execute(select(User).where(User.username == user_data.username))
     user = result.scalar_one_or_none()
 
-    if not user or not verify_password(user_data.password, user.hashed_password):
+    if not user or not await run_in_threadpool(verify_password, user_data.password, user.hashed_password):
         login_limiter.failed(ip, user_data.username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -117,9 +119,9 @@ async def login(user_data: UserLogin, request: Request, response: Response,
 async def change_password(data: PasswordChange, db: AsyncSession = Depends(get_db),
                           current_user: User = Depends(get_current_user)):
     """Смена пароля. Все refresh-сессии (другие устройства) после этого недействительны."""
-    if not verify_password(data.old_password, current_user.hashed_password):
+    if not await run_in_threadpool(verify_password, data.old_password, current_user.hashed_password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Текущий пароль неверен")
-    current_user.hashed_password = get_password_hash(data.new_password)
+    current_user.hashed_password = await run_in_threadpool(get_password_hash, data.new_password)
     await db.commit()
     return Response(status_code=204)
 

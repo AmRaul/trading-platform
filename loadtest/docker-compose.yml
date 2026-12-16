@@ -1,0 +1,50 @@
+# Нагрузочный стенд: копия прод-связки (api + шлюз + Postgres + Redis) на поддельной бирже.
+# docker compose -p kandle-load -f loadtest/docker-compose.yml up -d --build
+x-env: &env
+  DATABASE_URL: postgresql+asyncpg://load:load@postgres:5432/load
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: loadtest-secret-key-not-for-prod-0123456789
+  ADMIN_USERNAME: admin
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: load, POSTGRES_PASSWORD: load, POSTGRES_DB: load}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U load -d load"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  backend:
+    image: trading-platform-execution:load
+    build: {context: ../backend}
+    environment:
+      <<: *env
+      ROLE: api
+      ENCRYPTION_KEY: ""
+    ports: ["127.0.0.1:18000:8000"]
+    volumes: ["./:/loadtest:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  gateway:
+    image: trading-platform-execution:load
+    entrypoint: ["/app/entrypoint.sh"]
+    command: ["python", "/loadtest/fake_gateway.py"]
+    environment:
+      <<: *env
+      ROLE: gateway
+      ENCRYPTION_KEY: 3q2-7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    volumes: ["./:/loadtest:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      backend: {condition: service_started}

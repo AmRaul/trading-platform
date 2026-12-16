@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
-from app.core.database import get_db
+from app.core.database import get_db, release
 from app.models import Bot, Position, User
 from app.models.bybit_account import BybitAccount
 from app.models.cryptorg_account import CryptorgAccount
@@ -159,6 +159,7 @@ async def exchanges(db: AsyncSession = Depends(get_db), current_user: User = Dep
         .order_by(ExchangeAccount.id))).scalars().all()
     bitget_bots = await _bot_positions(db, current_user, "bitget") if bitget_accs else {}
     jobs += [_exchange_account("bitget", a, reader("bitget", a), bitget_bots) for a in bitget_accs]
+    await release(db)   # дальше ждём биржи — соединение базы не держим
     accounts, marks, spot = await asyncio.gather(
         asyncio.gather(*jobs),
         _mark_prices(sorted({s for (_, s, _) in paper_bots})),
