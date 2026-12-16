@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.api.deps import access_denied_reason, get_current_user, is_admin
 from app.core import login_limiter
 from app.core.database import get_db
@@ -12,6 +12,10 @@ from app.models import User
 from app.schemas.auth import PasswordChange, Token, UserCreate, UserLogin
 
 router = APIRouter()
+
+# Сколько заявок может ждать одобрения одновременно. Больше — регистрация закрыта, пока админ не разберёт:
+# иначе с разных IP можно забить базу и Telegram админа.
+MAX_PENDING = 20
 
 REFRESH_COOKIE = "kandle_refresh"
 
@@ -40,6 +44,14 @@ async def register(user_data: UserCreate, request: Request, response: Response,
                    db: AsyncSession = Depends(get_db)):
     """Регистрация. Новый пользователь ждёт одобрения админа (202, без токена) —
     кроме самого ADMIN_USERNAME, который входит сразу. Админу уходит сообщение в Telegram."""
+    ip = _client_ip(request)
+    wait = login_limiter.register_retry_after(ip)
+    if wait:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"Слишком много регистраций с вашего адреса. Повторите через {wait // 60 + 1} мин",
+                            headers={"Retry-After": str(wait)})
+    login_limiter.register_attempt(ip)
+
     # Check if user exists
     result = await db.execute(select(User).where(User.username == user_data.username))
     existing_user = result.scalar_one_or_none()
@@ -49,6 +61,13 @@ async def register(user_data: UserCreate, request: Request, response: Response,
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Username already registered"
         )
+
+    if not is_admin(User(username=user_data.username)):
+        pending = (await db.execute(select(func.count()).select_from(User).where(
+            User.approved.is_(False), User.is_active.isnot(False)))).scalar_one()
+        if pending >= MAX_PENDING:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail="Регистрация временно закрыта: много заявок ждут одобрения. Попробуйте позже")
 
     # Create user
     hashed_password = get_password_hash(user_data.password)
