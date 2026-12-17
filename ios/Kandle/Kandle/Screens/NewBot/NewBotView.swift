@@ -5,6 +5,9 @@ import SwiftUI
 struct NewBotView: View {
     /// Бот создан — список закрывает шторку и открывает его экран.
     let onCreated: (Bot) -> Void
+    /// Из терминала: его монета и счёт. Счёт берёт только «С нуля» — у стратегии своя биржа.
+    var symbol: String? = nil
+    var account: TradingAccount? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(DataStore.self) private var store
@@ -15,7 +18,7 @@ struct NewBotView: View {
             List {
                 Section {
                     NavigationLink {
-                        BotFormView(draft: BotDraft(), onCreated: onCreated)
+                        BotFormView(draft: blankDraft, onCreated: onCreated)
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -32,7 +35,7 @@ struct NewBotView: View {
                     Section {
                         ForEach(templates(store.templates)) { t in
                             NavigationLink {
-                                BotFormView(draft: BotDraft(template: t.bot), onCreated: onCreated)
+                                BotFormView(draft: withSymbol(BotDraft(template: t.bot)), onCreated: onCreated)
                             } label: {
                                 TemplateRow(template: t)
                             }
@@ -56,6 +59,23 @@ struct NewBotView: View {
             .loadState(isLoading: store.bots == nil && store.botsError == nil,
                        error: store.bots == nil ? store.botsError : nil) { await store.loadBots() }
         }
+    }
+
+    private var blankDraft: BotDraft {
+        var d = BotDraft()
+        if let account, let ex = BotDraft.Exchange(rawValue: account.exchange) {
+            d.exchange = ex
+            d.accountId = account.account_id
+        }
+        return withSymbol(d)
+    }
+
+    private func withSymbol(_ draft: BotDraft) -> BotDraft {
+        guard let symbol else { return draft }
+        var d = draft
+        d.symbol = symbol
+        d.autoName()
+        return d
     }
 
     /// Одна строка на стратегию и биржу; шаблон — самый свежий бот группы.

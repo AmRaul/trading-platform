@@ -2,24 +2,41 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { botsApi, accountsApi, bybitAccountsApi } from '@/lib/api';
+import { botsApi, accountsApi, bybitAccountsApi, tradingApi } from '@/lib/api';
 import BitgetAccountSelect from '@/components/BitgetAccountSelect';
 import {
   apiErrorText,
-  type BotPayload, type BotSide, type BotType, type BybitAccount, type CryptorgAccount, type EntrySignal, type Exchange,
+  type Bot, type BotPayload, type BotSide, type BotType, type BybitAccount, type CryptorgAccount, type EntrySignal, type Exchange,
 } from '@/lib/types';
 import EntrySignalFields from './EntrySignalFields';
 import StraddleFields, { STRADDLE_DEFAULTS, toStraddle } from './StraddleFields';
 
-export default function CreateBotModal({ onClose }: { onClose: () => void }) {
+/** Как запустить бота сразу после создания: никак, по рынку, ждать сигнал, лимитом */
+type Launch = 'none' | 'market' | 'signal' | 'limit';
+const LAUNCH_DONE: Record<Launch, string> = {
+  none: 'создан', market: 'создан и вошёл', signal: 'создан и ждёт сигнал', limit: 'создан, лимит выставлен',
+};
+
+/** Начальные значения: терминал передаёт свою монету и аккаунт */
+export interface CreateBotInitial { symbol?: string; exchange?: Exchange; accountId?: number }
+
+export default function CreateBotModal({ onClose, initial, onCreated }: {
+  onClose: () => void;
+  initial?: CreateBotInitial;
+  onCreated?: (bot: Bot, done: string) => void;
+}) {
   const queryClient = useQueryClient();
-  const [exchange, setExchange] = useState<Exchange>('cryptorg');
-  const [accountId, setAccountId] = useState<number | null>(null);
-  const [bybitAccountId, setBybitAccountId] = useState<number | null>(null);
-  const [bitgetAccountId, setBitgetAccountId] = useState<number | null>(null);
+  const acc = (ex: Exchange) => (initial?.exchange === ex ? initial.accountId ?? null : null);
+  const [exchange, setExchange] = useState<Exchange>(initial?.exchange ?? 'cryptorg');
+  const [accountId, setAccountId] = useState<number | null>(acc('cryptorg'));
+  const [bybitAccountId, setBybitAccountId] = useState<number | null>(acc('bybit'));
+  const [bitgetAccountId, setBitgetAccountId] = useState<number | null>(acc('bitget'));
+  const [limitPrice, setLimitPrice] = useState('');
+  // бот создан, но запуск не прошёл: повтор запускает этого же бота, второй не создаётся
+  const [created, setCreated] = useState<Bot | null>(null);
   const [formData, setFormData] = useState({
     name: '',
-    symbol: 'BTCUSDT',
+    symbol: initial?.symbol ?? 'BTCUSDT',
     side: 'LONG' as BotSide,
     bot_type: 'pyramiding' as BotType,
     order_count: 4,
@@ -53,27 +70,51 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: BotPayload) => botsApi.create(data),
-    onSuccess: () => {
+    mutationFn: async ({ data, launch }: { data: BotPayload; launch: Launch }) => {
+      const bot = created ?? (await botsApi.create(data)).data;
+      setCreated(bot);
+      if (launch === 'market') await tradingApi.manualEntry(bot.id, 0);
+      else if (launch === 'signal') await tradingApi.signalEntry(bot.id);
+      else if (launch === 'limit') await tradingApi.limitEntry(bot.id, parseFloat(limitPrice));
+      return { bot, launch };
+    },
+    onSuccess: ({ bot, launch }) => {
       queryClient.invalidateQueries({ queryKey: ['bots'] });
+      queryClient.invalidateQueries({ queryKey: ['positions'] });
+      onCreated?.(bot, LAUNCH_DONE[launch]);
       onClose();
     },
+    onError: () => queryClient.invalidateQueries({ queryKey: ['bots'] }),
   });
 
-  const errorMessage = createMutation.error ? apiErrorText(createMutation.error, 'Failed to create bot') : null;
+  const errorText = createMutation.error ? apiErrorText(createMutation.error, 'Failed to create bot') : null;
+  const errorMessage = errorText && created
+    ? `Бот «${created.name}» создан, но не запущен: ${errorText}. Можно повторить запуск или закрыть окно и запустить его в Bots.`
+    : errorText;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const launch = (submitter?.dataset.launch ?? 'none') as Launch;
+    if (launch === 'none' && created) { onClose(); return; }
     const { name, symbol, side, sl_enabled, ...rest } = formData;
     const config = { ...rest, sl_initial: sl_enabled ? rest.sl_initial : null };
     createMutation.mutate({
-      name, symbol, side, config,
-      exchange,
-      account_id: exchange === 'cryptorg' ? accountId : null,
-      bybit_account_id: exchange === 'bybit' ? bybitAccountId : null,
-      exchange_account_id: exchange === 'bitget' ? bitgetAccountId : null,
+      launch,
+      data: {
+        name, symbol, side, config,
+        exchange,
+        account_id: exchange === 'cryptorg' ? accountId : null,
+        bybit_account_id: exchange === 'bybit' ? bybitAccountId : null,
+        exchange_account_id: exchange === 'bitget' ? bitgetAccountId : null,
+      },
     });
   };
+
+  const straddle = formData.bot_type === 'straddle';
+  const canSignal = !straddle && !!formData.entry_signal;
+  const limitOk = parseFloat(limitPrice) > 0;
+  const busy = createMutation.isPending;
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-3 z-50">
@@ -81,6 +122,9 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
         <h2 className="text-base font-bold mb-3">Создать бота</h2>
 
         <form onSubmit={handleSubmit} className="space-y-3">
+          {/* Enter в поле отправляет форму первой кнопкой — пусть это будет «без запуска», а не вход по рынку */}
+          <button type="submit" data-launch="none" tabIndex={-1} aria-hidden className="sr-only" />
+          <fieldset disabled={!!created} className="space-y-3 disabled:opacity-60">
           {/* Bot type toggle */}
           <div className="flex rounded overflow-hidden border border-gray-600">
             <button
@@ -365,22 +409,48 @@ export default function CreateBotModal({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
+          </fieldset>
+
           {errorMessage && (
             <div className="text-red-400 text-xs bg-red-900/30 border border-red-700 rounded px-2 py-1.5">
               {errorMessage}
             </div>
           )}
 
-          <div className="flex gap-2 pt-2">
-            <button type="submit"
-              className="flex-1 px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 rounded"
-              disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Создание...' : 'Создать'}
-            </button>
-            <button type="button" onClick={onClose}
-              className="px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 rounded">
-              Отмена
-            </button>
+          <div className="space-y-2 pt-2">
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" data-launch="market" disabled={busy}
+                className="flex-1 px-3 py-1.5 text-sm bg-green-700 hover:bg-green-600 disabled:opacity-50 rounded whitespace-nowrap">
+                {created ? (straddle ? 'Запустить' : 'Войти') : straddle ? 'Создать и запустить' : 'Создать и войти'}
+              </button>
+              {canSignal && (
+                <button type="submit" data-launch="signal" disabled={busy}
+                  className="flex-1 px-3 py-1.5 text-sm bg-purple-800 hover:bg-purple-700 disabled:opacity-50 rounded whitespace-nowrap">
+                  {created ? 'Ждать сигнал' : 'Создать и ждать сигнал'}
+                </button>
+              )}
+            </div>
+            {!straddle && (
+              <div className="flex gap-2">
+                <input type="number" value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)}
+                  placeholder="цена лимитного входа" step="any" min="0"
+                  className="flex-1 min-w-0 px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded" />
+                <button type="submit" data-launch="limit" disabled={busy || !limitOk}
+                  className="px-3 py-1.5 text-sm bg-blue-800 hover:bg-blue-700 disabled:opacity-50 rounded whitespace-nowrap">
+                  {created ? 'Выставить лимит' : 'Создать и лимит'}
+                </button>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <button type="submit" data-launch="none" disabled={busy}
+                className="flex-1 px-3 py-1.5 text-sm bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded">
+                {busy ? 'Создание...' : created ? 'Готово, не запускать' : 'Создать без запуска'}
+              </button>
+              <button type="button" onClick={onClose}
+                className="px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 rounded">
+                Отмена
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -6,7 +6,8 @@ import SwiftUI
 /// - монета только из списка Bybit (без опечаток), пределы полей — как на сервере, ошибки видны сразу;
 /// - итог риска считается на ходу: ордера, максимум позиции, маржа, убыток на стопе;
 /// - перед созданием — подтверждение со сводкой, для реальной биржи ещё и Face ID;
-/// - бот создаётся выключенным: торговать начнёт только после «Войти» / «Ждать сигнал» на его экране.
+/// - в подтверждении — создать без запуска или сразу запустить: по рынку, по сигналу, лимитом;
+///   запуск не прошёл — бот остаётся созданным и выключенным, открывается его экран.
 struct BotFormView: View {
     @State var draft: BotDraft
     let onCreated: (Bot) -> Void
@@ -17,6 +18,10 @@ struct BotFormView: View {
     @State private var confirming = false
     @State private var isWorking = false
     @State private var errorText: String?
+    @State private var askLimitPrice = false
+    @State private var limitPriceText = ""
+    /// Бот создан, но запуск не прошёл: после «OK» отдаём его наружу, второй не создаётся.
+    @State private var createdNotLaunched: Bot?
 
     var body: some View {
         Form {
@@ -40,13 +45,36 @@ struct BotFormView: View {
         .onChange(of: draft.symbol) { draft.autoName() }
         .onChange(of: draft.exchange) { pickDefaultAccount() ; Task { await loadBitgetSymbols() } }
         .confirmationDialog("Создать бота?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Создать") { Task { await create() } }
+            Button(draft.botType == .straddle ? "Создать и запустить" : "Создать и войти") {
+                Task { await create(launch: .enterNow) }
+            }
+            if draft.signalEnabled && draft.botType != .straddle {
+                Button("Создать и ждать сигнал") { Task { await create(launch: .waitSignal) } }
+            }
+            if draft.botType != .straddle {
+                Button("Создать и лимит…") { limitPriceText = ""; askLimitPrice = true }
+            }
+            Button("Создать без запуска") { Task { await create(launch: nil) } }
             Button("Отмена", role: .cancel) {}
         } message: {
             Text(confirmMessage)
         }
+        .alert("Лимитный вход", isPresented: $askLimitPrice) {
+            TextField("Цена", text: $limitPriceText)
+                .keyboardType(.decimalPad)
+            Button("Создать и поставить") {
+                if let price = Double(limitPriceText.replacingOccurrences(of: ",", with: ".")), price > 0 {
+                    Task { await create(launch: .limit(price)) }
+                }
+            }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("\(draft.symbol) \(draft.side): бот войдёт, когда цена дойдёт до этой.")
+        }
         .alert("Не получилось", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
-            Button("OK", role: .cancel) {}
+            Button("OK", role: .cancel) {
+                if let bot = createdNotLaunched { createdNotLaunched = nil; onCreated(bot) }
+            }
         } message: {
             Text(errorText ?? "")
         }
@@ -187,8 +215,8 @@ struct BotFormView: View {
             .opacity(draft.problems.isEmpty ? 1 : 0.5)
 
             Text(draft.exchange.isReal
-                 ? "Бот создаётся выключенным · подтверждение через \(lock.biometryName)"
-                 : "Бот создаётся выключенным")
+                 ? "Дальше — создать или сразу запустить · подтверждение через \(lock.biometryName)"
+                 : "Дальше — создать или сразу запустить")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -208,23 +236,36 @@ struct BotFormView: View {
         ]
         if let loss = draft.firstStopLoss { lines.append("Стоп \(draft.slInitial.formatted())% ≈ −\(loss.usdt)") }
         if !allWarnings.isEmpty { lines.append("⚠️ " + allWarnings.joined(separator: "\n⚠️ ")) }
-        lines.append("Бот создаётся выключенным: в сделку войдёт только после «Войти» или «Ждать сигнал» на его экране.")
+        lines.append(draft.exchange.isReal ? "Запуск — реальные деньги на \(draft.exchange.title)." : "Бумажный бот — без реальных денег.")
         return lines.joined(separator: "\n")
     }
 
-    private func create() async {
+    /// Создать и, если выбрано, сразу запустить. Face ID один раз — на всё вместе.
+    private func create(launch: BotAction?) async {
         guard draft.problems.isEmpty, !isWorking else { return }   // от двойного нажатия
         if draft.exchange.isReal {
-            guard await AppLock.authenticate(reason: "Создать бота \(draft.name) на \(draft.exchange.title)") else { return }
+            let what = launch.map { " и \($0.title.lowercased())" } ?? ""
+            guard await AppLock.authenticate(reason: "Создать бота \(draft.name)\(what) на \(draft.exchange.title)") else { return }
         }
         isWorking = true
         defer { isWorking = false }
+        let bot: Bot
         do {
-            let bot: Bot = try await APIClient.shared.post("/api/bots/", body: draft.payload)
-            onCreated(bot)
+            bot = try await APIClient.shared.post("/api/bots/", body: draft.payload)
         } catch {
             errorText = error.localizedDescription
+            return
         }
+        if let launch {
+            do {
+                try await APIClient.shared.post(launch.path, body: launch.body(botId: bot.id))
+            } catch {
+                createdNotLaunched = bot
+                errorText = "Бот «\(bot.name)» создан, но не запущен: \(error.localizedDescription)"
+                return
+            }
+        }
+        onCreated(bot)
     }
 
     // MARK: - Данные

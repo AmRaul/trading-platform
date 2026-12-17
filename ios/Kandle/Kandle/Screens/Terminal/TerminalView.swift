@@ -18,6 +18,8 @@ struct TerminalView: View {
     @State private var section: Section = .positions
     @State private var isVisible = false
     @State private var errorText: String?
+    @State private var creatingBot = false
+    @State private var createdText: String?
 
     /// Опрос счёта — только пока экран на виду, доступ открыт и приложение не свёрнуто.
     private var shouldPoll: Bool { (isVisible || terminal.chartFullscreen) && terminal.isUnlocked && scenePhase == .active }
@@ -30,7 +32,29 @@ struct TerminalView: View {
                     if terminal.isUnlocked, let accounts = store.accounts, !accounts.isEmpty {
                         ToolbarItem(placement: .topBarTrailing) { accountMenu(accounts) }
                     }
+                    if terminal.isUnlocked {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Бот", systemImage: "plus") { creatingBot = true }
+                                .labelStyle(.titleAndIcon)
+                        }
+                    }
                 }
+        }
+        // бот на монету терминала; счёт терминала — для «С нуля», у стратегий своя биржа
+        .sheet(isPresented: $creatingBot) {
+            NewBotView(onCreated: { bot in
+                creatingBot = false
+                Task {
+                    await store.loadBots()   // состояние после запуска
+                    let state = store.bot(id: bot.id)?.state ?? bot.state
+                    createdText = "«\(bot.name)» \(Self.launchText(state)). Он в списке ботов."
+                }
+            }, symbol: terminal.symbol, account: store.accounts.flatMap { terminal.account(in: $0) })
+        }
+        .alert("Бот создан", isPresented: Binding(get: { createdText != nil }, set: { if !$0 { createdText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(createdText ?? "")
         }
         .onAppear { isVisible = true }
         .onDisappear { isVisible = false }
@@ -53,6 +77,15 @@ struct TerminalView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(errorText ?? "")
+        }
+    }
+
+    private static func launchText(_ state: String) -> String {
+        switch state {
+        case "IDLE": "создан"   // запуск мог ещё не дойти до trader — не утверждаем, что не запущен
+        case "SIGNAL": "ждёт сигнал"
+        case "WAITING": "ждёт лимитную цену"
+        default: "вошёл в позицию"
         }
     }
 
