@@ -4,7 +4,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { wsClient } from '@/lib/websocket';
-import { Minus, MousePointer2, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { Minus, MousePointer2, Plus, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
 import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
@@ -18,6 +19,7 @@ import type { MarketSource } from './marketFeeds';
 import OrderBook from './OrderBook';
 import ScreenerPanel from './ScreenerPanel';
 import SymbolPicker, { useExchangeSymbols, useFavorites } from './SymbolPicker';
+import CreateBotModal from '../bots/_components/CreateBotModal';
 
 const TIMEFRAMES = [
   { v: '1', l: '1m' }, { v: '5', l: '5m' }, { v: '15', l: '15m' }, { v: '60', l: '1h' },
@@ -63,12 +65,13 @@ function Terminal() {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [stopsEdit, setStopsEdit] = useState<StopsEdit | null>(null);
   const [closeLimit, setCloseLimit] = useState<CloseLimit | null>(null);
-  const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; ok: boolean; href?: string } | null>(null);
+  const [botModal, setBotModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const notify = (text: string, ok: boolean) => {
-    setToast({ text, ok });
+  const notify = (text: string, ok: boolean, href?: string) => {
+    setToast({ text, ok, href });
     qc.invalidateQueries({ queryKey: ['terminal-journal'] });  // отказы тоже попадают в журнал
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), ok ? 4000 : 9000);
@@ -313,6 +316,10 @@ function Terminal() {
         </div>
         <span className="font-mono text-lg text-white ml-2">{fmtPrice(lastPrice)}</span>
         <span title={`поток цен ${source === 'bitget' ? 'Bitget' : 'Bybit'}`} className={`w-2 h-2 rounded-full ${wsStatus === 'live' ? 'bg-[#27ab9c]' : wsStatus === 'connecting' ? 'bg-amber-400' : 'bg-red-500'}`} />
+        <button onClick={() => setBotModal(true)} title={`создать бота на ${symbol}`}
+          className="flex items-center gap-1 ml-2 px-2 py-0.5 rounded text-xs bg-[#0c2523] text-[#5fe3bd] hover:bg-[#123431]">
+          <Plus size={12} />Бот
+        </button>
         <div className="flex gap-1 ml-3">
           {TIMEFRAMES.map(t => (
             <button key={t.v} onClick={() => setTf(t.v)}
@@ -420,10 +427,19 @@ function Terminal() {
             </>
           )}
           {toast && (
-            <div className={`text-xs rounded p-2 ${toast.ok ? 'bg-[#0c2523] text-[#5fe3bd]' : 'bg-[#28161a] text-[#f47b69]'}`}>{toast.text}</div>
+            <div className={`text-xs rounded p-2 ${toast.ok ? 'bg-[#0c2523] text-[#5fe3bd]' : 'bg-[#28161a] text-[#f47b69]'}`}>
+              {toast.text}
+              {toast.href && <Link href={toast.href} className="ml-2 underline">открыть</Link>}
+            </div>
           )}
         </aside>
       </div>
+
+      {botModal && (
+        <CreateBotModal onClose={() => setBotModal(false)}
+          initial={{ symbol, exchange: account?.exchange, accountId: account?.id }}
+          onCreated={(b, done) => notify(`Бот «${b.name}» ${done}`, true, '/bots')} />
+      )}
 
       {confirm && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={() => { confirm.resolve(false); setConfirm(null); }}>
