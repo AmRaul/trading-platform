@@ -105,5 +105,11 @@ certbot --nginx --non-interactive --agree-tos --redirect \
   -m "$LETSENCRYPT_EMAIL" \
   -d "$DOMAIN" -d "logs.$DOMAIN"
 
+# HTTP/2: все запросы страницы по одному соединению — без новой настройки TLS на каждое (nginx 1.24: в listen)
+sed -i --follow-symlinks "s/listen 443 ssl; # managed by Certbot/listen 443 ssl http2; # managed by Certbot/" \
+  /etc/nginx/sites-enabled/trading.conf
+nginx -t
+systemctl reload nginx
+
 echo
 echo "Done. Next: add GitHub secrets (see deploy/README.md) and run the Deploy workflow."
