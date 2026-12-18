@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, validator
-from typing import Optional
+from typing import List, Optional
 from datetime import datetime
 import logging
 
@@ -50,10 +50,28 @@ class EntrySignalConfig(BaseModel):
     risk_per_trade_usdt: Optional[float] = Field(default=None, gt=0, le=10000)
 
 
+class BasketConfig(BaseModel):
+    """Корзина «моментум между монетами» (domain/trading/basket.py, research/xs_neutral.py MOM28)."""
+    symbols: List[str] = Field(min_length=6, max_length=60)
+    lookback_days: int = Field(default=28, ge=2, le=365)
+    rebalance_days: int = Field(default=7, ge=1, le=60)
+    top_pct: int = Field(default=20, ge=5, le=50)
+    min_per_side: int = Field(default=3, ge=1, le=20)
+    min_history_days: int = Field(default=90, ge=10, le=900)
+    min_eligible: int = Field(default=6, ge=2, le=60)
+
+    @validator('symbols', each_item=True)
+    def validate_basket_symbol(cls, v):
+        v = v.upper().strip()
+        if not v.endswith('USDT'):
+            raise ValueError('Only USDT pairs supported (e.g., BTCUSDT)')
+        return v
+
+
 class StrategyConfig(BaseModel):
     """Trading strategy configuration."""
 
-    bot_type: str = Field(default="pyramiding", pattern="^(pyramiding|dca|straddle)$")
+    bot_type: str = Field(default="pyramiding", pattern="^(pyramiding|dca|straddle|basket)$")
 
     order_count: int = Field(default=4, ge=1, le=10)
     entry_size_usdt: float = Field(default=10.0, gt=0, le=10000)
@@ -83,6 +101,8 @@ class StrategyConfig(BaseModel):
 
     # None — вход вручную/по лимиту; иначе бот ждёт сигнал (state SIGNAL)
     entry_signal: Optional[EntrySignalConfig] = None
+    # bot_type=basket: монеты и правила ранжирования; entry_size_usdt — объём всей корзины
+    basket: Optional[BasketConfig] = None
 
     # Straddle (TODO/6): при запуске LONG и SHORT по entry_size_usdt; order_count,
     # step_percent, pyramiding_multiplier, trailing, tp_percent (100 — без тейка), cycle —
@@ -133,6 +153,9 @@ class OpenPositionData(BaseModel):
         from_attributes = True
 
 
+NEUTRAL_TYPES = ("straddle", "basket")
+
+
 class BotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     symbol: str = Field(min_length=1, max_length=20)
@@ -169,8 +192,10 @@ class BotCreate(BaseModel):
 
     @validator('config')
     def validate_straddle_side(cls, v, values):
-        if (values.get('side') == 'NEUTRAL') != (v.bot_type == 'straddle'):
-            raise ValueError('straddle bots use side NEUTRAL, other bots — LONG or SHORT')
+        if (values.get('side') == 'NEUTRAL') != (v.bot_type in NEUTRAL_TYPES):
+            raise ValueError('straddle and basket bots use side NEUTRAL, other bots — LONG or SHORT')
+        if v.bot_type == 'basket' and not v.basket:
+            raise ValueError('basket bots need config.basket')
         return v
 
 
@@ -218,6 +243,8 @@ class BotResponse(BaseModel):
     forward_test: Optional[str] = None
     # straddle: состояние конструкции + виртуальная пара (live из Redis, иначе из БД)
     straddle: Optional[dict] = None
+    # basket: состав корзины, ноги с PnL, следующая ребалансировка (live из Redis, иначе из БД)
+    basket: Optional[dict] = None
     created_at: datetime
     started_at: Optional[datetime]
     open_position: Optional[OpenPositionData] = None

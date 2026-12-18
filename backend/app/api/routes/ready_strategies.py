@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,6 +97,9 @@ async def launch_ready_strategy(
     await ensure_bot_capacity(db, current_user, adding=len(s.launch_legs))
 
     entry_size = round(request.deposit_usdt * variant.first_order_pct_of_deposit / 100, 2)
+    basket = s.bot_preset.get("bot_type") == "basket"
+    if basket and request.exchange != "paper":
+        raise HTTPException(status_code=400, detail="Корзина пока запускается только в бумажном режиме (paper)")
     multi = len(s.launch_legs) > 1
     bots = []
     for leg in s.launch_legs:
@@ -121,7 +126,10 @@ async def launch_ready_strategy(
             symbol=leg.symbol,
             side=s.side,
             config=config.model_dump(),
-            state="SIGNAL",
+            # корзину собирает BasketScheduler в ближайшую минуту (next_rebalance_ms = 0)
+            state="BASKET" if basket else "SIGNAL",
+            runtime_state={"next_rebalance_ms": 0, "rebalances": 0} if basket else None,
+            started_at=datetime.utcnow() if basket else None,
             is_active=False,
             forward_test=variant.paper_forward_test if request.exchange == "paper" else None,
         ))

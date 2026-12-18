@@ -5,6 +5,7 @@
   WAITING/PYRAMIDING  — бот подписан на поток цен и тики по его монете реально приходят
                         (иначе не увидит стоп/добор);
   PYRAMIDING          — у бота есть открытая позиция;
+  BASKET              — ребалансировка корзины не просрочена, все ноги открылись;
   IDLE                — если бот циклический с входом по сигналу, IDLE значит,
                         что он выпал из цикла и сам больше не войдёт.
 """
@@ -16,6 +17,8 @@ from app.application.signals.check_entry_signal import INTERVAL_MS
 GRACE_MS = 3 * 60_000
 # Bybit шлёт тикер много раз в минуту; 5 минут тишины — поток цен по монете встал
 TICK_STALE_MS = 5 * 60_000
+# Корзина: планировщик проверяет раз в минуту; час просрочки ребалансировки — он не работает
+BASKET_OVERDUE_MS = 60 * 60_000
 
 
 def assess_bot(
@@ -30,6 +33,7 @@ def assess_bot(
     now_ms: int,
     last_tick_ms: Optional[int] = None,
     fallback_tick_ms: Optional[int] = None,
+    runtime_state: Optional[Dict] = None,
 ) -> Dict:
     issues, notes = [], []
     entry_signal = (config or {}).get("entry_signal")
@@ -71,6 +75,21 @@ def assess_bot(
             notes.append(f"цена получена {(now_ms - last_tick_ms) // 1000} с назад")
         if state == "PYRAMIDING" and not has_open_position:
             issues.append("в состоянии PYRAMIDING без открытой позиции")
+
+    elif state == "BASKET":
+        rs = runtime_state or {}
+        nxt = rs.get("next_rebalance_ms")
+        if nxt is None:
+            issues.append("корзина запущена, но время ребалансировки не задано — не переложится")
+        elif now_ms - nxt > BASKET_OVERDUE_MS:
+            issues.append(f"ребалансировка просрочена на {(now_ms - nxt) // 3_600_000} ч — планировщик корзин не работает")
+        else:
+            legs = len(rs.get("longs") or []) + len(rs.get("shorts") or [])
+            notes.append(f"ног {legs}, следующая ребалансировка через {max(0, nxt - now_ms) // 3_600_000} ч")
+        if rs.get("last_error"):
+            notes.append(f"последняя ребалансировка: {rs['last_error']}")
+        if rs.get("failed_opens"):
+            issues.append(f"не открылись ноги: {', '.join(rs['failed_opens'])}")
 
     elif state == "IDLE":
         if (config or {}).get("cycle") and entry_signal:

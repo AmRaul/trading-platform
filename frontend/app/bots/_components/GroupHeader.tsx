@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { BotGroup, money } from './grouping';
 
 export default function GroupHeader({ group, collapsed, onToggle }: { group: BotGroup; collapsed: boolean; onToggle: () => void }) {
-  const open = group.bots.filter((b) => b.state === 'PYRAMIDING' || b.state === 'STRADDLE').length;
+  const open = group.bots.filter((b) => b.state === 'PYRAMIDING' || b.state === 'STRADDLE' || b.state === 'BASKET').length;
   const realized = group.bots.reduce((sum, b) => sum + (b.total_pnl ?? 0), 0);
   const unrealized = group.bots.reduce((sum, b) => sum + (b.open_position?.unrealized_pnl ?? 0), 0);
   const tone = (n: number) => (n >= 0 ? 'text-green-400' : 'text-red-400');

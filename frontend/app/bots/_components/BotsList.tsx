@@ -16,6 +16,7 @@ import {
 import GroupHeader from './GroupHeader';
 import PositionPanel from './PositionPanel';
 import StraddlePanel, { STRADDLE_REASON } from './StraddlePanel';
+import BasketPanel from './BasketPanel';
 import { signalName, trendLabel } from './EntrySignalFields';
 import EditBotModal from './EditBotModal';
 import CreateBotModal from './CreateBotModal';
@@ -256,9 +257,12 @@ export default function BotsList() {
                       ? 'bg-orange-900 text-orange-300'
                       : bot.config.bot_type === 'straddle'
                         ? 'bg-purple-900 text-purple-300'
-                        : 'bg-blue-900 text-blue-300'
+                        : bot.config.bot_type === 'basket'
+                          ? 'bg-teal-900 text-teal-300'
+                          : 'bg-blue-900 text-blue-300'
                   }`}>
-                    {bot.config.bot_type === 'dca' ? 'DCA' : bot.config.bot_type === 'straddle' ? 'Straddle' : 'Пир'}
+                    {bot.config.bot_type === 'dca' ? 'DCA' : bot.config.bot_type === 'straddle' ? 'Straddle'
+                      : bot.config.bot_type === 'basket' ? 'Корзина' : 'Пир'}
                   </span>
                   {bot.exchange === 'paper' && (
                     <span className="shrink-0 px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900 text-amber-300">Бумажный</span>
@@ -274,7 +278,9 @@ export default function BotsList() {
 
               {/* Symbol / Side / Stats */}
               <div className="grid grid-cols-3 gap-x-2 text-xs text-gray-400 mb-2">
-                <span>{bot.symbol.replace('USDT', '')}</span>
+                <span>{bot.config.bot_type === 'basket'
+                  ? `${bot.config.basket?.symbols.length ?? 0} монет`
+                  : bot.symbol.replace('USDT', '')}</span>
                 <span className={bot.side === 'LONG' ? 'text-green-400' : bot.side === 'SHORT' ? 'text-red-400' : 'text-gray-300'}>
                   {bot.side === 'NEUTRAL' ? 'LONG+SHORT' : bot.side}
                 </span>
@@ -291,14 +297,25 @@ export default function BotsList() {
               )}
 
               {/* Config row */}
+              {bot.config.bot_type === 'basket' ? (
+              <div className="flex gap-2 text-xs text-gray-500 mb-2">
+                <span>{bot.config.leverage}x</span>
+                <span>${bot.config.entry_size_usdt}</span>
+                <span>моментум {bot.config.basket?.lookback_days ?? 28} дн</span>
+                <span>раз в {bot.config.basket?.rebalance_days ?? 7} дн</span>
+              </div>
+              ) : (
               <div className="flex gap-2 text-xs text-gray-500 mb-2">
                 <span>{bot.config.leverage}x</span>
                 <span>${bot.config.entry_size_usdt}</span>
                 <span>step {bot.config.step_percent}%</span>
                 <span>{bot.config.order_count} ord</span>
               </div>
+              )}
 
-              {bot.config.bot_type === 'straddle'
+              {bot.config.bot_type === 'basket'
+                ? bot.state === 'BASKET' && <BasketPanel bot={bot} />
+                : bot.config.bot_type === 'straddle'
                 ? bot.state === 'STRADDLE'
                   ? <StraddlePanel bot={bot} />
                   : bot.straddle?.done && (
@@ -319,9 +336,9 @@ export default function BotsList() {
                       className="flex-1 flex items-center justify-center gap-1 px-2 py-1 bg-green-700 hover:bg-green-600 rounded text-xs"
                     >
                       <Play size={12} />
-                      {bot.config.bot_type === 'straddle' ? 'Запустить сейчас' : 'Войти'}
+                      {bot.config.bot_type === 'straddle' || bot.config.bot_type === 'basket' ? 'Запустить сейчас' : 'Войти'}
                     </button>
-                    {bot.config.entry_signal && bot.config.bot_type !== 'straddle' && (
+                    {bot.config.entry_signal && bot.config.bot_type !== 'straddle' && bot.config.bot_type !== 'basket' && (
                       <button
                         onClick={() => signalMutation.mutate(bot.id)}
                         className="flex items-center justify-center gap-1 px-2 py-1 bg-purple-800 hover:bg-purple-700 rounded text-xs"
@@ -331,7 +348,7 @@ export default function BotsList() {
                         Сигнал
                       </button>
                     )}
-                    {bot.config.bot_type !== 'straddle' && (
+                    {bot.config.bot_type !== 'straddle' && bot.config.bot_type !== 'basket' && (
                     <button
                       onClick={() => { setLimitBot(bot); setLimitPrice(''); }}
                       className="flex items-center justify-center gap-1 px-2 py-1 bg-blue-800 hover:bg-blue-700 rounded text-xs"
@@ -373,7 +390,10 @@ export default function BotsList() {
                   </>
                 ) : (
                   <button
-                    onClick={() => { if (confirm(`Закрыть позицию по ${bot.name}?`)) closeMutation.mutate(bot.id); }}
+                    onClick={() => {
+                      const what = bot.config.bot_type === 'basket' ? 'все ноги корзины' : 'позицию';
+                      if (confirm(`Закрыть ${what} по ${bot.name}?`)) closeMutation.mutate(bot.id);
+                    }}
                     className="flex-1 flex items-center justify-center gap-1 px-2 py-1 bg-red-700 hover:bg-red-600 rounded text-xs"
                   >
                     <Square size={12} />
@@ -391,6 +411,7 @@ export default function BotsList() {
                   <LineChart size={13} />
                   График
                 </Link>
+                {bot.config.bot_type !== 'basket' && (
                 <button
                   onClick={() => setEditBot(bot)}
                   className="flex-1 inline-flex items-center justify-center gap-1 h-7 px-2 bg-gray-700 hover:bg-gray-600 rounded text-xs"
@@ -399,6 +420,7 @@ export default function BotsList() {
                   <Settings size={13} />
                   Настройки
                 </button>
+                )}
                 <button
                   onClick={() => { if (confirm('Удалить бота?')) deleteMutation.mutate(bot.id); }}
                   className="inline-flex items-center justify-center h-7 w-9 bg-gray-700 hover:bg-red-700 rounded"

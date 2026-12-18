@@ -63,6 +63,7 @@ class BotState(str, Enum):
     PYRAMIDING = "PYRAMIDING"
     EXIT = "EXIT"
     STRADDLE = "STRADDLE"  # конструкция straddle запущена (см. StraddleRunner)
+    BASKET = "BASKET"  # корзина запущена, ребалансирует BasketScheduler (см. BasketRunner)
 
 
 def _in_session(fn):
@@ -86,6 +87,7 @@ class StrategyEngine:
     """
 
     straddle = None  # StraddleRunner для bot_type=straddle
+    basket = None  # BasketRunner для bot_type=basket
     _flat_hint = False  # личный поток: «на бирже пусто» (см. exchange_reports_flat)
     _fixed_db: Optional[AsyncSession] = None
     _op_db: Optional[AsyncSession] = None
@@ -135,6 +137,8 @@ class StrategyEngine:
         objs = [self.bot, self.position]
         if self.straddle:
             objs.extend(self.straddle.positions.values())
+        if self.basket:
+            objs.extend(self.basket.positions.values())
         return [o for o in objs if o is not None]
 
     @asynccontextmanager
@@ -178,6 +182,12 @@ class StrategyEngine:
 
         self.calculator = PositionCalculator(self.bot.config)
         self.current_state = BotState(self.bot.state)
+        if self.bot.config.get("bot_type") == "basket":
+            # много ног по разным монетам — их ведёт BasketRunner, ребалансирует BasketScheduler
+            from app.services.basket_runner import BasketRunner
+            self.basket = BasketRunner(self)
+            await self.basket.load()
+            return
         if self.bot.config.get("bot_type") == "straddle":
             # до двух открытых позиций (LONG и SHORT) — их ведёт StraddleRunner
             from app.services.straddle_runner import StraddleRunner
@@ -250,6 +260,8 @@ class StrategyEngine:
     async def manual_entry(self, account_balance: float = None, size_usdt: Optional[float] = None,
                            sl_percent: Optional[float] = None) -> Dict:
         """size_usdt/sl_percent — объём и стоп этой сделки вместо пресета (вход по сигналу со стопом от ATR)."""
+        if self.basket:
+            return await self.basket.launch()
         if self.straddle:
             return await self.straddle.launch()
         if self.current_state != BotState.IDLE:
@@ -273,6 +285,8 @@ class StrategyEngine:
 
     @_in_session
     async def set_limit_entry(self, limit_price: float) -> Dict:
+        if self.basket:
+            return {"success": False, "error": "Корзина запускается кнопкой «Запустить» или из готовой стратегии"}
         if self.straddle:
             return {"success": False, "error": "Straddle запускается только вручную"}
         if self.current_state != BotState.IDLE:
@@ -301,6 +315,8 @@ class StrategyEngine:
 
     @_in_session
     async def arm_signal_entry(self) -> Dict:
+        if self.basket:
+            return {"success": False, "error": "Корзина запускается кнопкой «Запустить» или из готовой стратегии"}
         if self.straddle:
             return {"success": False, "error": "Straddle запускается только вручную"}
         if self.current_state != BotState.IDLE:
@@ -386,6 +402,8 @@ class StrategyEngine:
             self._is_entering = False
 
     async def on_price_update(self, current_price: float):
+        if self.basket:
+            return  # корзину ведёт BasketScheduler, тики ей не нужны
         if self.straddle:
             async with self.session():
                 await self.straddle.on_price(current_price)
@@ -609,6 +627,8 @@ class StrategyEngine:
 
     @_in_session
     async def manual_close(self) -> Dict:
+        if self.basket:
+            return await self.basket.manual_close()
         if self.straddle:
             return await self.straddle.manual_close()
         if self.bot.state == BotState.IDLE or not self.position or not self.position.is_open:
