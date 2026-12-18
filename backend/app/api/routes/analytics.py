@@ -283,7 +283,7 @@ async def trades(
 
 
 CHART_TIMEFRAMES = {"1", "3", "5", "15", "30", "60", "120", "240", "D"}
-CHART_MAX_HOURS = 24 * 60
+CHART_MAX_HOURS = 24 * 90  # кнопка «90 д» на сайте; окно всё равно режет MAX_BARS свечей
 
 
 def _ms(dt: Optional[datetime]) -> Optional[int]:
