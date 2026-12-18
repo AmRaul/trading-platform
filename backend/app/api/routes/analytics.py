@@ -119,8 +119,9 @@ async def build_bots_health(db: AsyncSession, user_id: int) -> Dict[str, Any]:
             scheduler_running=st.scheduler_running, scheduler_started_ms=st.scheduler_started_ms,
             last_check=last, now_ms=now_ms, last_tick_ms=tick,
             fallback_tick_ms=st.fallback_tick_ms.get(b.symbol),
+            runtime_state=b.runtime_state,
         )
-        if not st.alive and b.state in ("SIGNAL", "WAITING", "PYRAMIDING", "STRADDLE"):
+        if not st.alive and b.state in ("SIGNAL", "WAITING", "PYRAMIDING", "STRADDLE", "BASKET"):
             health = {**health, "status": "problem",
                       "issues": ["trader не отвечает — бота никто не ведёт", *health.get("issues", [])]}
         # проблемы исполнения: биржа не подтвердила ордер, позиция-сирота (services/exchange_issues)
@@ -342,14 +343,15 @@ async def bots_chart(
     orders, exits, open_positions = [], [], []
     if ids:
         o_time = func.coalesce(Order.filled_at, Order.created_at)
-        oq = select(Order).where(Order.bot_id.in_(ids), o_time >= since, o_time <= till,
+        oq = select(Order).where(Order.bot_id.in_(ids), Order.symbol == sym, o_time >= since, o_time <= till,
                                  Order.status.notin_(("REJECTED", "CANCELLED")))
         for o in (await db.execute(oq.order_by(Order.id))).scalars():
             ts = (o.filled_at or o.created_at).timestamp()
             orders.append({"bot_id": o.bot_id, "position_id": o.position_id, "time": int(ts),
                            "price": o.price, "size": o.size, "side": o.side, "order_number": o.order_number,
                            "status": o.status})
-        tq = select(Trade).where(Trade.bot_id.in_(ids), Trade.closed_at >= since, Trade.closed_at <= till)
+        tq = select(Trade).where(Trade.bot_id.in_(ids), Trade.symbol == sym,
+                                 Trade.closed_at >= since, Trade.closed_at <= till)
         for t in (await db.execute(tq.order_by(Trade.closed_at))).scalars():
             exits.append({"bot_id": t.bot_id, "position_id": t.position_id, "time": int(t.closed_at.timestamp()),
                           "price": t.exit_price, "reason": t.exit_reason, "pnl": t.pnl, "pnl_percent": t.pnl_percent,
@@ -360,7 +362,8 @@ async def bots_chart(
         from app.application.monitoring.position_levels import position_levels as levels
         last_price = float(chart["candles"][-1]["close"]) if chart["candles"] else None
         by_id = {b.id: b for b in bots}
-        pq = select(Position).where(Position.bot_id.in_(ids), Position.is_open == True)  # noqa: E712
+        pq = select(Position).where(Position.bot_id.in_(ids), Position.symbol == sym,
+                                    Position.is_open == True)  # noqa: E712
         for p in (await db.execute(pq)).scalars():
             live = await get_position_state(str(p.bot_id)) or {}
             filled = (await db.execute(select(Order).where(
@@ -369,7 +372,7 @@ async def bots_chart(
             plan, tp, trail_from = [], None, None
             current_sl = live.get("current_sl", p.current_sl)
             total_size = live.get("total_size", p.total_size)
-            if bot and (bot.config or {}).get("bot_type") != "straddle" and filled:
+            if bot and (bot.config or {}).get("bot_type") not in ("straddle", "basket") and filled:
                 infos = [OrderInfo(o.order_number, o.price, o.size) for o in filled]
                 plan = planned_orders(bot.config or {}, bot.side, infos)
                 # тейк и цена, с которой трейлинг двинет стоп, — той же логикой, что у бота

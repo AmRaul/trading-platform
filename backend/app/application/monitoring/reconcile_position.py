@@ -59,6 +59,10 @@ class ReconcilePositionUseCase:
         if cfg.get("bot_type") == "straddle":
             return {"position_id": position.id, "bot_id": bot.id, "verdict": "unsupported",
                     "issues": ["сверка стрэддла (две ноги) пока не поддерживается"]}
+        if cfg.get("bot_type") == "basket":
+            return {"position_id": position.id, "bot_id": bot.id, "verdict": "unsupported",
+                    "issues": ["сверка корзины с бэктестом пока не поддерживается: сверяйте состав ног "
+                               "с рейтингом в runtime_state.scores"]}
         filled = sorted([o for o in orders if o.status in (None, "FILLED")], key=lambda o: o.order_number)
         if not filled:
             return {"position_id": position.id, "verdict": "no_data", "issues": ["у позиции нет исполненных ордеров"]}

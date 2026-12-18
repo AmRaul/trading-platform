@@ -51,6 +51,8 @@ async def lifespan(app: FastAPI):
         await price_stream_manager.restore_active_strategies()
         logger.info("Active strategies restored")
         signal_scheduler.start()
+        from app.services.basket_scheduler import basket_scheduler
+        basket_scheduler.start()   # корзины (bot_type=basket): ребалансировка и PnL ног
         exchange_watch.start()
         from app.services.bot_streams import bot_streams
         bot_streams.start()   # личные потоки Bybit: закрытие позиции на бирже — сразу
@@ -79,6 +81,8 @@ async def lifespan(app: FastAPI):
         from app.services.bot_streams import bot_streams
         await bot_streams.stop()
         await signal_scheduler.stop()
+        from app.services.basket_scheduler import basket_scheduler
+        await basket_scheduler.stop()
     await price_stream_manager.stop()
     if role() == "trader":
         from app.services.trader_lock import trader_lock

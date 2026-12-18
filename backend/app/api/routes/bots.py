@@ -67,14 +67,16 @@ async def get_bots(
     live_states = {bid: state for bid, _, state in results if state}
 
     # Straddle может ждать хода без позиции — живое состояние конструкции берём из Redis отдельно
-    straddle_ids = [b.id for b in bots if b.state == "STRADDLE" and b.id not in live_states]
+    straddle_ids = [b.id for b in bots if b.state in ("STRADDLE", "BASKET") and b.id not in live_states]
     straddle_live = await _asyncio.gather(*[get_position_state(str(bid)) for bid in straddle_ids])
     live_states.update({bid: st for bid, st in zip(straddle_ids, straddle_live) if st})
 
     # Assemble response with open_position
     response = []
     for bot in bots:
-        pos = positions_by_bot.get(bot.id)
+        bot_type = (bot.config or {}).get("bot_type")
+        # у корзины много ног — одной «открытой позиции» нет, ноги — в basket.legs
+        pos = positions_by_bot.get(bot.id) if bot_type != "basket" else None
         open_position = None
         if pos:
             live = live_states.get(bot.id, {})
@@ -103,7 +105,10 @@ async def get_bots(
             exchange_account_id=bot.exchange_account_id,
             limit_entry_price=bot.limit_entry_price,
             forward_test=bot.forward_test,
-            straddle=live_states.get(bot.id, {}).get("straddle") or bot.runtime_state,
+            straddle=(live_states.get(bot.id, {}).get("straddle") or bot.runtime_state)
+            if bot_type == "straddle" else None,
+            basket=(live_states.get(bot.id, {}).get("basket") or bot.runtime_state)
+            if bot_type == "basket" else None,
             created_at=bot.created_at,
             started_at=bot.started_at,
             open_position=open_position,
@@ -235,6 +240,14 @@ async def update_bot(
 
     if not bot:
         raise HTTPException(status_code=404, detail="Bot not found")
+
+    was_basket = (bot.config or {}).get("bot_type") == "basket"
+    is_basket = bot_data.config is not None and bot_data.config.bot_type == "basket"
+    if bot_data.config is not None and (was_basket != is_basket or (is_basket and not bot_data.config.basket)):
+        raise HTTPException(status_code=400, detail="Корзину нельзя превратить в другой тип бота и обратно, "
+                                                    "а её монеты задаются только в config.basket")
+    if was_basket and bot_data.side not in (None, "NEUTRAL"):
+        raise HTTPException(status_code=400, detail="Корзина держит обе стороны: side только NEUTRAL")
 
     if bot_data.name is not None:
         bot.name = bot_data.name

@@ -3,9 +3,9 @@
 
 export type Exchange = 'cryptorg' | 'bybit' | 'bitget' | 'paper';
 export type Side = 'LONG' | 'SHORT';
-export type BotSide = Side | 'NEUTRAL';  // NEUTRAL — straddle
-export type BotType = 'pyramiding' | 'dca' | 'straddle';
-export type BotStateName = 'IDLE' | 'WAITING' | 'SIGNAL' | 'ENTRY' | 'PYRAMIDING' | 'EXIT' | 'STRADDLE';
+export type BotSide = Side | 'NEUTRAL';  // NEUTRAL — straddle и корзина
+export type BotType = 'pyramiding' | 'dca' | 'straddle' | 'basket';
+export type BotStateName = 'IDLE' | 'WAITING' | 'SIGNAL' | 'ENTRY' | 'PYRAMIDING' | 'EXIT' | 'STRADDLE' | 'BASKET';
 
 /** EntrySignalConfig: вход по сигналу MRC / SuperTrend с фильтром тренда */
 export interface EntrySignal {
@@ -58,6 +58,8 @@ export interface BotConfig {
   tp_percent: number;
   cycle: boolean;
   entry_signal?: EntrySignal | null;
+  // bot_type=basket: монеты и правила рейтинга (schemas/bot.py BasketConfig)
+  basket?: BasketConfig | null;
   phase2_after_steps?: number;
   add_stop_steps?: number;
   time_stop_minutes?: number | null;
@@ -74,6 +76,43 @@ export interface OpenPosition {
   unrealized_pnl: number;
   last_order_price: number | null;
   opened_at: string;
+}
+
+export interface BasketConfig {
+  symbols: string[];
+  lookback_days: number;
+  rebalance_days: number;
+  top_pct: number;
+  min_per_side: number;
+  min_history_days: number;
+  min_eligible: number;
+}
+
+export interface BasketLeg {
+  symbol: string;
+  side: Side;
+  size_usdt: number;
+  entry_price: number;
+  price: number | null;
+  unrealized_pnl: number | null;
+}
+
+/** runtime_state корзины (services/basket_runner.py); legs и unrealized_pnl — из живого снимка */
+export interface BasketState {
+  k?: number;
+  longs?: string[];
+  shorts?: string[];
+  leg_usdt?: number;
+  scores?: Record<string, number>;
+  failed_opens?: string[];
+  last_error?: string | null;
+  last_rebalance_ms?: number;
+  next_rebalance_ms?: number | null;
+  rebalances?: number;
+  realized?: number;
+  legs?: BasketLeg[];
+  unrealized_pnl?: number;
+  marked_at_ms?: number;
 }
 
 /** StraddleState (domain/trading/straddle.py) + поле price из живого снимка */
@@ -111,6 +150,7 @@ export interface Bot {
   exchange_account_id?: number | null;
   limit_entry_price: number | null;
   straddle: StraddleState | null;
+  basket?: BasketState | null;
   created_at: string;
   started_at: string | null;
   open_position: OpenPosition | null;
