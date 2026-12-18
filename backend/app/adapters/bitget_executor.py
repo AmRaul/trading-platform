@@ -18,19 +18,65 @@ import asyncio
 import logging
 from typing import Dict, Optional
 
-from app.adapters.bitget_terminal import BitgetTerminalAdapter, _err
+import ccxt.async_support as ccxt
+
+from app.adapters.bitget_terminal import PRODUCT, BitgetTerminalAdapter, _err, _f
 from app.core.encryption import decrypt
 
 logger = logging.getLogger(__name__)
 
 AVG_PRICE_TRIES = 6
 AVG_PRICE_PAUSE_SEC = 0.5
+# Ответа на ордер нет (таймаут, обрыв): ищем его по clientOid, а не отправляем снова
+LOOKUP_TRIES = 3
+LOOKUP_PAUSE_SEC = 1.0
+FINAL_STATES = {"filled", "canceled", "cancelled"}
 NO_HEDGE = ("счёт Bitget в одностороннем режиме, а боты работают только в режиме хеджа — "
             "закройте позиции на USDT-M фьючерсах Bitget, бот переключит режим сам")
 
 
 class BitgetExecutorAdapter(BitgetTerminalAdapter):
     can_verify = True  # биржу видно: неподтверждённое закрытие — не закрывать у себя
+    # вход и добор принимают client_id (clientOid), есть find_order — см. application/trading/order_keys.py
+    supports_client_id = True
+
+    async def find_order(self, symbol: str, client_id: str) -> Optional[Dict]:
+        """Ордер по clientOid: {order_id, filled, qty, avg_price, status, final}, None — такого нет.
+        Биржа не ответила — исключение."""
+        try:
+            resp = await self._ex.private_mix_get_v2_mix_order_detail(
+                {"symbol": symbol, "productType": PRODUCT, "clientOid": client_id})
+        except ccxt.OrderNotFound:
+            return None
+        except ccxt.ExchangeError as e:
+            if "40109" in str(e) or "not exist" in str(e).lower():
+                return None
+            raise
+        d = (resp or {}).get("data") or {}
+        if not d:
+            return None
+        qty = _f(d.get("baseVolume")) or 0.0
+        state = d.get("state") or ""
+        return {"order_id": d.get("orderId"), "filled": qty > 0, "qty": qty,
+                "avg_price": _f(d.get("priceAvg")), "status": state, "final": state in FINAL_STATES}
+
+    async def _resolve(self, symbol: str, client_id: str, cause: Exception) -> Dict:
+        last_err: Optional[Exception] = None
+        for _ in range(LOOKUP_TRIES):
+            await asyncio.sleep(LOOKUP_PAUSE_SEC)
+            try:
+                found = await self.find_order(symbol, client_id)
+            except Exception as e:
+                last_err = e
+                continue
+            if found and found["filled"]:
+                logger.info("[Bitget] %s: ордер %s исполнен (%s @ %s)", symbol, client_id, found["qty"], found["avg_price"])
+                return {"success": True, "orderId": found["order_id"], "fill": found}
+            if found and found["final"]:
+                return {"success": False, "error": f"ордер {client_id} не исполнен: {found['status']}"}
+        why = f"поиск ордера не ответил: {last_err}" if last_err else "ордер на бирже не найден"
+        return {"success": False, "uncertain": True,
+                "error": f"Bitget не ответил на ордер {client_id} ({_err(cause)}); {why} — исход неизвестен"}
 
     async def _position(self, symbol: str, side: str) -> Optional[Dict]:
         """Позиция стороны: dict, {} — позиции нет, None — биржа не ответила."""
@@ -51,7 +97,7 @@ class BitgetExecutorAdapter(BitgetTerminalAdapter):
         return None
 
     async def _market_order(self, symbol: str, side: str, amount_usdt: float,
-                            leverage: Optional[int] = None) -> Dict:
+                            leverage: Optional[int] = None, client_id: Optional[str] = None) -> Dict:
         side = side.upper()
         try:
             market = await self._market(symbol)
@@ -72,9 +118,16 @@ class BitgetExecutorAdapter(BitgetTerminalAdapter):
             lev_err = await self._set_leverage(market, leverage)
             if lev_err:
                 return {"success": False, "error": lev_err}
+        params = {"hedged": True, "marginMode": "cross", **({"clientOid": client_id} if client_id else {})}
         try:
             order = await self._ex.create_order(market["symbol"], "market", "buy" if side == "LONG" else "sell",
-                                                amount, None, {"hedged": True, "marginMode": "cross"})
+                                                amount, None, params)
+        except ccxt.NetworkError as e:
+            if not client_id:
+                return {"success": False, "error": _err(e)}
+            logger.warning("[Bitget] %s: нет ответа на ордер %s (%s) — ищу его на бирже", symbol, client_id, e)
+            res = await self._resolve(symbol, client_id, e)
+            return {**res, "qty": amount, "price": last} if res["success"] else res
         except Exception as e:
             self._hedged = None
             return {"success": False, "error": _err(e)}
@@ -92,8 +145,8 @@ class BitgetExecutorAdapter(BitgetTerminalAdapter):
     # ---------- порт ExchangeExecutor ----------
 
     async def open_position(self, symbol: str, side: str, order_volume_usdt: float, leverage: int,
-                            sl_percent: float, tp_percent: float) -> Dict:
-        res = await self._market_order(symbol, side, order_volume_usdt, leverage)
+                            sl_percent: float, tp_percent: float, client_id: Optional[str] = None) -> Dict:
+        res = await self._market_order(symbol, side, order_volume_usdt, leverage, client_id=client_id)
         if not res["success"]:
             logger.error("[Bitget] open_position %s %s: %s", symbol, side, res["error"])
             return res
@@ -106,12 +159,16 @@ class BitgetExecutorAdapter(BitgetTerminalAdapter):
             logger.warning("[Bitget] нет средней цены %s %s после входа — SL/TP не выставлены", symbol, side)
         return {"success": True, "orderId": res["orderId"], "symbol": symbol, "side": side}
 
-    async def add_to_position(self, symbol: str, side: str, amount_usdt: float) -> Dict:
-        res = await self._market_order(symbol, side, amount_usdt)
+    async def add_to_position(self, symbol: str, side: str, amount_usdt: float,
+                              client_id: Optional[str] = None) -> Dict:
+        res = await self._market_order(symbol, side, amount_usdt, client_id=client_id)
         if not res["success"]:
             logger.error("[Bitget] add_to_position %s %s: %s", symbol, side, res["error"])
             return res
-        return {"success": True, "orderId": res["orderId"], "symbol": symbol, "side": side, "quantity": amount_usdt}
+        out = {"success": True, "orderId": res["orderId"], "symbol": symbol, "side": side, "quantity": amount_usdt}
+        if (res.get("fill") or {}).get("avg_price"):
+            out["fill_price"] = res["fill"]["avg_price"]
+        return out
 
     async def close_position(self, symbol: str, side: str, quantity: Optional[float] = None) -> Dict:
         side = side.upper()

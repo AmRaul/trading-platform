@@ -16,6 +16,7 @@ from app.adapters.websocket_publisher import WebSocketPublisherAdapter
 from app.application.trading.open_position import OpenPositionUseCase
 from app.application.trading.close_position import ClosePositionUseCase
 from app.application.trading.add_pyramiding_order import AddPyramidingOrderUseCase
+from app.application.trading import order_keys
 from app.application.trading.handle_price_update import HandlePriceUpdateUseCase
 from app.core.redis import get_position_state
 import logging
@@ -42,6 +43,8 @@ CLOSE_RETRY_SEC = 15
 # Добор не исполнился — пауза перед новой попыткой: команда могла исполниться с опозданием,
 # частые повторы рискуют добрать дважды
 ADD_RETRY_SEC = 60
+# Лимитный вход не выполнен (отказ или нет ответа биржи) — пауза перед новой попыткой на тике
+ENTRY_RETRY_SEC = 60
 # Подтянутый трейлинг-стоп пишется в базу в фоне не чаще раза в столько секунд (тик базу не ждёт)
 STOP_PERSIST_SEC = 30
 
@@ -95,6 +98,9 @@ class StrategyEngine:
     _close_retry_at = 0.0
     _pending_close: Optional[str] = None
     _add_retry_at = 0.0
+    # ключ добора, исход которого неизвестен (биржа не ответила): повтор сначала ищет этот ордер
+    _add_key: Optional[str] = None
+    _entry_retry_at = 0.0
     # последний записанный в базу стоп и когда (см. STOP_PERSIST_SEC)
     _sl_persisted: Optional[float] = None
     _sl_persist_at = 0.0
@@ -118,6 +124,8 @@ class StrategyEngine:
         self._close_retry_at = 0.0
         self._pending_close: Optional[str] = None  # причина закрытия, которое биржа не подтвердила
         self._add_retry_at = 0.0
+        self._add_key: Optional[str] = None
+        self._entry_retry_at = 0.0
 
         self._market = BybitMarketDataAdapter()
         self._publisher = WebSocketPublisherAdapter()
@@ -394,10 +402,12 @@ class StrategyEngine:
                     f"triggered @ {self.position.average_price}"
                 )
             else:
-                logger.error(f"[LIMIT_ENTRY] failed: {result.get('error')}")
+                self._entry_retry_at = time.time() + ENTRY_RETRY_SEC
+                logger.error(f"[LIMIT_ENTRY] failed: {result.get('error')} — повтор не раньше чем через {ENTRY_RETRY_SEC} с")
         except Exception as e:
             await self.db.rollback()
-            logger.error(f"Error in _execute_entry: {e}")
+            self._entry_retry_at = time.time() + ENTRY_RETRY_SEC
+            logger.error(f"Error in _execute_entry: {e} — повтор не раньше чем через {ENTRY_RETRY_SEC} с")
         finally:
             self._is_entering = False
 
@@ -417,7 +427,7 @@ class StrategyEngine:
                     (self.bot.side == "LONG" and current_price <= limit_price) or
                     (self.bot.side == "SHORT" and current_price >= limit_price)
                 )
-                if triggered:
+                if triggered and time.time() >= self._entry_retry_at:
                     await self._execute_entry()
             return
 
@@ -560,18 +570,27 @@ class StrategyEngine:
     @_in_session
     async def _add_pyramiding_order(self, current_price: float):
         self._is_adding_order = True
+        recheck = self._add_key is not None
+        if self._add_key is None:
+            self._add_key = order_keys.add_key(self.bot_id, getattr(self.position, "id", None),
+                                               len(self.calculator.orders) + 1)
         try:
             result = await self._add_order_uc.execute(
-                self.bot, self.position, self.calculator, current_price, self.db
+                self.bot, self.position, self.calculator, current_price, self.db,
+                client_id=self._add_key, recheck=recheck,
             )
+            if not result.get("uncertain"):
+                self._add_key = None  # исполнен или точно не исполнен — следующий добор с новым ключом
             if not result["success"]:
                 logger.error(f"Pyramiding order failed: {result.get('error')} — повтор не раньше чем через {ADD_RETRY_SEC} с")
                 self._add_retry_at = time.time() + ADD_RETRY_SEC
             # Только что докупили — биржа может ещё не отдавать обновлённую позицию
             self._last_reconcile = time.time()
         except Exception as e:
+            # исход неизвестен (ордер мог уйти): ключ остаётся, повтор — не раньше паузы и с поиском ордера
             await self.db.rollback()
-            logger.error(f"Error adding pyramiding order: {e}")
+            self._add_retry_at = time.time() + ADD_RETRY_SEC
+            logger.error(f"Error adding pyramiding order: {e} — повтор не раньше чем через {ADD_RETRY_SEC} с")
         finally:
             self._is_adding_order = False
 

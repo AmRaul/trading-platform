@@ -9,12 +9,39 @@ from app.domain.trading.position_calculator import PositionCalculator
 from app.models import Bot, Position, Order
 from app.core.redis import set_position_state
 from app.services import exchange_issues
+from app.application.trading import order_keys
 import logging
 
 logger = logging.getLogger(__name__)
 
 
 class OpenPositionUseCase:
+    async def _recover(self, bot: Bot, key: str) -> Optional[Dict]:
+        """Прошлый вход с ключом key остался без ответа биржи. Исполнился и позиция на бирже есть —
+        это и есть вход (ответ как у open_position). Не исполнился или позиции уже нет — None:
+        отправить вход (с тем же ключом). Биржа не ответила — снова «исход неизвестен»."""
+        side = bot.side.lower()
+        try:
+            found = await self.executor.find_order(bot.symbol, key)
+            size = await self.executor.get_open_position_size(bot.symbol, side) if found and found["filled"] else None
+        except Exception as e:
+            return {"success": False, "uncertain": True, "error": f"не удалось проверить прошлый вход {key}: {e}"}
+        if found and found["filled"]:
+            if size is None:
+                return {"success": False, "uncertain": True, "error": f"вход {key} исполнен, но позицию не видно"}
+            if size > 0:
+                logger.warning(f"[OPEN] bot={bot.id} вход {key} без ответа биржи исполнился — записываю его")
+                return {"success": True, "orderId": found["order_id"], "avg_price": found["avg_price"],
+                        "recovered": True}
+            logger.warning(f"[OPEN] bot={bot.id} вход {key} исполнился, но позиции уже нет — вхожу заново")
+            order_keys.set_pending_entry(bot, None)
+            return None
+        if found and not found["final"]:
+            return {"success": False, "uncertain": True, "error": f"вход {key} ещё в стакане ({found['status']})"}
+        if found:  # отменён или отклонён без исполнения — новый вход с новым ключом
+            order_keys.set_pending_entry(bot, None)
+        return None  # не найден — шлём с тем же ключом: если он всё же дойдёт дважды, биржа отвергнет дубль
+
     def __init__(self, executor: ExchangeExecutor, market_data: MarketData, publisher: EventPublisher):
         self.executor = executor
         self.market_data = market_data
@@ -43,20 +70,38 @@ class OpenPositionUseCase:
             f"size={order_size_usdt:.2f} USDT price={current_price} SL={sl_percent}% TP={tp_percent}%"
         )
 
-        order_result = await self.executor.open_position(
-            symbol=bot.symbol,
-            side=bot.side.lower(),
-            order_volume_usdt=order_size_usdt,
-            leverage=bot.config["leverage"],
-            sl_percent=sl_percent,
-            tp_percent=tp_percent,
-        )
+        keyed = order_keys.supports(self.executor)
+        before = order_keys.pending_entry(bot) if keyed else None
+        order_result = await self._recover(bot, before) if before else None
+        if order_result is None:
+            # _recover мог снять ключ (прошлый ордер отклонён или его позиции уже нет) — тогда новый
+            key = (order_keys.pending_entry(bot) or order_keys.entry_key(bot.id)) if keyed else None
+            order_result = await self.executor.open_position(
+                symbol=bot.symbol,
+                side=bot.side.lower(),
+                order_volume_usdt=order_size_usdt,
+                leverage=bot.config["leverage"],
+                sl_percent=sl_percent,
+                tp_percent=tp_percent,
+                **({"client_id": key} if key else {}),
+            )
+            if key:
+                # исход неизвестен — ключ остаётся: следующая попытка сначала ищет этот ордер
+                order_keys.set_pending_entry(bot, key if (order_result or {}).get("uncertain") else None)
 
         if not order_result or not order_result.get("success"):
             error = (order_result or {}).get("error") or "Failed to place order"
             exchange_issues.report(bot.id, "open", f"вход не выполнен: {error}", ttl_sec=3600)
-            return {"success": False, "error": error}
+            if keyed and order_keys.pending_entry(bot) != before:
+                await db.commit()
+            return {"success": False, "error": error, "uncertain": bool((order_result or {}).get("uncertain"))}
         exchange_issues.clear(bot.id, "open")
+        if order_result.get("recovered") and (sl_percent is not None or tp_percent is not None):
+            # вход нашёлся по ключу: стоп и тейк на биржу исполнитель тогда не ставил
+            st = await self.executor.update_stop_and_tp(
+                symbol=bot.symbol, side=bot.side.lower(), sl_percent=sl_percent, tp_percent=tp_percent)
+            if not (st and st.get("success")):
+                logger.error(f"[OPEN] bot={bot.id} вход найден по ключу, но SL/TP не выставлены: {st}")
 
         # Исполнитель, который видит биржу (Cryptorg с ключом Bybit), отдаёт фактическую
         # среднюю цену входа — она точнее тикера до отправки команды
@@ -102,6 +147,8 @@ class OpenPositionUseCase:
 
         bot.state = "PYRAMIDING"
         bot.started_at = datetime.utcnow()
+        if keyed and order_keys.pending_entry(bot):
+            order_keys.set_pending_entry(bot, None)
 
         await db.commit()
 

@@ -1,4 +1,4 @@
-from typing import Dict
+from typing import Dict, Optional
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.ports.exchange_executor import ExchangeExecutor
@@ -9,6 +9,7 @@ from app.domain.trading.position_calculator import PositionCalculator
 from app.models import Bot, Position, Order
 from app.core.redis import set_position_state
 from app.services import exchange_issues
+from app.application.trading import order_keys
 import logging
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,11 @@ class AddPyramidingOrderUseCase:
         calculator: PositionCalculator,
         trigger_price: float,
         db: AsyncSession,
+        client_id: Optional[str] = None,
+        recheck: bool = False,
     ) -> Dict:
+        """client_id — ключ ордера (order_keys.add_key); recheck — прошлая попытка с этим ключом
+        осталась без ответа биржи: сначала ищем тот ордер и, если он исполнился, записываем его."""
         order_size_usdt = calculator.calculate_next_order_size()
         order_number = len(calculator.orders) + 1
 
@@ -37,16 +42,36 @@ class AddPyramidingOrderUseCase:
             f"order=#{order_number} size={order_size_usdt:.2f} USDT price={trigger_price}"
         )
 
-        order_result = await self.executor.add_to_position(
-            symbol=bot.symbol,
-            side=bot.side.lower(),
-            amount_usdt=order_size_usdt,
-        )
+        keyed = bool(client_id) and order_keys.supports(self.executor)
+        order_result = None
+        if keyed and recheck:
+            try:
+                found = await self.executor.find_order(bot.symbol, client_id)
+            except Exception as e:
+                found = {"error": e}
+            if found and "error" in found:
+                order_result = {"success": False, "uncertain": True,
+                                "error": f"не удалось проверить прошлый добор {client_id}: {found['error']}"}
+            elif found and found["filled"]:
+                logger.warning(f"[AVG ORDER] bot={bot.id} добор {client_id} без ответа биржи исполнился — записываю его")
+                order_result = {"success": True, "orderId": found["order_id"], "fill_price": found["avg_price"]}
+            elif found and not found["final"]:
+                order_result = {"success": False, "uncertain": True,
+                                "error": f"добор {client_id} ещё в стакане ({found['status']})"}
+            elif found:  # отменён или отклонён без исполнения — новый ордер нужен с новым ключом
+                return {"success": False, "error": f"прошлый добор {client_id} не исполнен: {found['status']}"}
+        if order_result is None:
+            order_result = await self.executor.add_to_position(
+                symbol=bot.symbol,
+                side=bot.side.lower(),
+                amount_usdt=order_size_usdt,
+                **({"client_id": client_id} if keyed else {}),
+            )
         if not order_result or not order_result.get("success"):
             error = (order_result or {}).get("error") or "Exchange rejected order"
             logger.error(f"Failed to place pyramiding order: {error}")
             exchange_issues.report(bot.id, "add", f"ордер #{order_number} не исполнен: {error}")
-            return {"success": False, "error": error}
+            return {"success": False, "error": error, "uncertain": bool((order_result or {}).get("uncertain"))}
         exchange_issues.clear(bot.id, "add")
 
         if order_result.get("fill_price"):

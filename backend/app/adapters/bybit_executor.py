@@ -1,7 +1,9 @@
+import asyncio
 import logging
 from decimal import Decimal, ROUND_DOWN
 from typing import Dict, Optional, Tuple
 
+from pybit.exceptions import InvalidRequestError
 from pybit.unified_trading import HTTP
 
 from app.adapters import bybit_clock
@@ -11,6 +13,21 @@ logger = logging.getLogger(__name__)
 
 # метки подписанных запросов — по часам Bybit, а не сервера (см. bybit_clock)
 bybit_clock.install()
+
+# Ответа на ордер нет (таймаут, обрыв): ищем его по orderLinkId, а не отправляем снова
+LOOKUP_TRIES = 3
+LOOKUP_PAUSE_SEC = 1.0
+# статусы, после которых ордер уже не исполнится
+FINAL_STATUSES = {"Filled", "Cancelled", "Rejected", "PartiallyFilledCanceled", "Deactivated"}
+
+
+def order_view(row: Dict) -> Dict:
+    """Строка ордера Bybit → {order_id, filled, qty, avg_price, status, final}."""
+    qty = float(row.get("cumExecQty") or 0)
+    status = row.get("orderStatus") or ""
+    return {"order_id": row.get("orderId"), "filled": qty > 0, "qty": qty,
+            "avg_price": float(row.get("avgPrice") or 0) or None, "status": status,
+            "final": status in FINAL_STATUSES}
 
 
 class BybitExecutorAdapter:
@@ -36,6 +53,8 @@ class BybitExecutorAdapter:
 
     # symbol -> (qtyStep, minOrderQty, tickSize); биржевые параметры меняются редко
     _instruments: Dict[str, Tuple[Decimal, Decimal, Decimal]] = {}
+    # вход и добор принимают client_id (orderLinkId), есть find_order — см. application/trading/order_keys.py
+    supports_client_id = True
 
     def __init__(self, api_key: str, api_secret: str, testnet: bool = False, hedge: bool = False):
         self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet)
@@ -112,6 +131,52 @@ class BybitExecutorAdapter:
             if exc is not None:
                 raise exc
             return resp
+
+    async def find_order(self, symbol: str, client_id: str) -> Optional[Dict]:
+        """Ордер по orderLinkId: order_view, None — биржа такого ордера не знает.
+        Биржа не ответила — исключение: «не знаем» не путать с «ордера нет»."""
+        for fetch in (self._client.get_open_orders, self._client.get_order_history):
+            resp = await self._run(lambda: fetch(category="linear", symbol=symbol, orderLinkId=client_id))
+            if resp.get("retCode") != 0:
+                raise RuntimeError(f"Bybit: поиск ордера {client_id}: {resp.get('retMsg')}")
+            rows = resp.get("result", {}).get("list", [])
+            if rows:
+                return order_view(rows[0])
+        return None
+
+    async def _send(self, symbol: str, pos_side: str, client_id: Optional[str], **kw) -> Dict:
+        """Рыночный ордер. Ответа нет (таймаут, обрыв) — ищем ордер по client_id: исполнился —
+        ответ как при успехе (с _fill — цена исполнения), не нашли — _uncertain: исход неизвестен,
+        отправлять заново нельзя, пока не проверим ключ. Отказ биржи (InvalidRequestError) — как раньше."""
+        if client_id:
+            kw["orderLinkId"] = client_id
+        try:
+            return await self._place_order(symbol, pos_side, **kw)
+        except InvalidRequestError:
+            raise
+        except Exception as e:
+            if not client_id:
+                raise
+            logger.warning(f"[Bybit] {symbol}: нет ответа на ордер {client_id} ({e}) — ищу его на бирже")
+            return await self._resolve(symbol, client_id, e)
+
+    async def _resolve(self, symbol: str, client_id: str, cause: Exception) -> Dict:
+        last_err: Optional[Exception] = None
+        for i in range(LOOKUP_TRIES):
+            await asyncio.sleep(LOOKUP_PAUSE_SEC)
+            try:
+                found = await self.find_order(symbol, client_id)
+            except Exception as e:
+                last_err = e
+                continue
+            if found and found["filled"]:
+                logger.info(f"[Bybit] {symbol}: ордер {client_id} исполнен ({found['qty']:g} @ {found['avg_price']})")
+                return {"retCode": 0, "result": {"orderId": found["order_id"]}, "_fill": found}
+            if found and found["final"]:
+                return {"retCode": -1, "retMsg": f"ордер {client_id} не исполнен: {found['status']}"}
+        why = f"поиск ордера не ответил: {last_err}" if last_err else "ордер на бирже не найден"
+        return {"retCode": -1, "_uncertain": True,
+                "retMsg": f"Bybit не ответил на ордер {client_id} ({cause}); {why} — исход неизвестен"}
 
     async def _instrument(self, symbol: str) -> Optional[Tuple[Decimal, Decimal, Decimal]]:
         key = f"{'test' if self._testnet else 'main'}:{symbol}"
@@ -222,6 +287,7 @@ class BybitExecutorAdapter:
         leverage: int,
         sl_percent: float,
         tp_percent: float,
+        client_id: Optional[str] = None,
     ) -> Dict:
         # Size against the current ticker, not get_positions() — there's no
         # position yet (that's what we're about to open), and querying it
@@ -240,10 +306,11 @@ class BybitExecutorAdapter:
         if lev_err:
             return {"success": False, "error": lev_err}
 
-        order_result = await self._place_order(symbol, side, side=self._side(side), orderType="Market", qty=qty)
+        order_result = await self._send(symbol, side, client_id, side=self._side(side), orderType="Market", qty=qty)
         if order_result.get("retCode") != 0:
             logger.error(f"[Bybit] open_position failed: {order_result.get('retMsg')}")
-            return {"success": False, "error": order_result.get("retMsg")}
+            return {"success": False, "error": order_result.get("retMsg"),
+                    "uncertain": bool(order_result.get("_uncertain"))}
 
         order_id = order_result.get("result", {}).get("orderId")
 
@@ -255,7 +322,8 @@ class BybitExecutorAdapter:
 
         return {"success": True, "orderId": order_id, "symbol": symbol, "side": side}
 
-    async def add_to_position(self, symbol: str, side: str, amount_usdt: float) -> Dict:
+    async def add_to_position(self, symbol: str, side: str, amount_usdt: float,
+                              client_id: Optional[str] = None) -> Dict:
         ticker = await self._run(lambda: self._client.get_tickers(category="linear", symbol=symbol))
         if ticker.get("retCode") != 0 or not ticker.get("result", {}).get("list"):
             return {"success": False, "error": "Failed to get ticker for qty sizing"}
@@ -265,18 +333,23 @@ class BybitExecutorAdapter:
             logger.error(f"[Bybit] add_to_position: {err}")
             return {"success": False, "error": err}
 
-        order_result = await self._place_order(symbol, side, side=self._side(side), orderType="Market", qty=qty)
+        order_result = await self._send(symbol, side, client_id, side=self._side(side), orderType="Market", qty=qty)
         if order_result.get("retCode") != 0:
             logger.error(f"[Bybit] add_to_position failed: {order_result.get('retMsg')}")
-            return {"success": False, "error": order_result.get("retMsg")}
+            return {"success": False, "error": order_result.get("retMsg"),
+                    "uncertain": bool(order_result.get("_uncertain"))}
 
-        return {
+        res = {
             "success": True,
             "orderId": order_result.get("result", {}).get("orderId"),
             "symbol": symbol,
             "side": side,
             "quantity": amount_usdt,
         }
+        fill = order_result.get("_fill")
+        if fill and fill.get("avg_price"):
+            res["fill_price"] = fill["avg_price"]
+        return res
 
     async def close_position(self, symbol: str, side: str, quantity: Optional[float] = None) -> Dict:
         if quantity is None:

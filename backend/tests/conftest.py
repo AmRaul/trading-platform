@@ -1,5 +1,6 @@
 import os
 import sys
+import types
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
@@ -32,6 +33,19 @@ sys.modules["app.core.redis"] = _mock_redis
 # Mock external service modules
 sys.modules.setdefault("pybit", MagicMock())
 sys.modules.setdefault("pybit.unified_trading", MagicMock())
+# исключения — настоящие классы: исполнитель Bybit их различает (отказ биржи / нет ответа)
+_pybit_exc = types.ModuleType("pybit.exceptions")
+
+
+class _PybitError(Exception):
+    def __init__(self, request="", message="", status_code=0, time="", resp_headers=None):
+        super().__init__(message)
+        self.message, self.status_code = message, status_code
+
+
+_pybit_exc.InvalidRequestError = type("InvalidRequestError", (_PybitError,), {})
+_pybit_exc.FailedRequestError = type("FailedRequestError", (_PybitError,), {})
+sys.modules.setdefault("pybit.exceptions", _pybit_exc)
 
 _mock_bybit = MagicMock()
 _mock_bybit.bybit_client = MagicMock()
