@@ -37,6 +37,13 @@ export interface EntrySignal {
   donchian_trend_filter?: boolean;
   // ТФ проверки выхода; D — на закрытии дня
   exit_timeframe?: '60' | '240' | 'D' | null;
+  // вход только если монета в нужной части рейтинга доходности за lookback_days среди universe
+  rank_filter?: {
+    universe: string[];
+    lookback_days: number;
+    min_history_days: number;
+    max_percentile: number;
+  } | null;
 }
 
 /** StrategyConfig */

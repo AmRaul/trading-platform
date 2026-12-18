@@ -8,7 +8,7 @@
 скриптами из services/backtester/research/ — руками не редактируются.
 """
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
@@ -662,9 +662,67 @@ STRATEGIES: List[ReadyStrategy] = [
     ),
 ]
 
+
+def _alt_short_rank() -> ReadyStrategy:
+    """Шорт альтов с фильтром рейтинга (research/xs_rank_filter.py) — те же боты, что alt-short-pyramid-5,
+    плюс условие входа: монета в слабой половине рейтинга доходности за 28 дней среди 27 монет корзины."""
+    base = get_strategy("alt-short-pyramid-5")
+    universe = get_strategy("xs-momentum-28").bot_preset["basket"]["symbols"]
+    rank = {"universe": universe, "lookback_days": 28, "min_history_days": 90, "max_percentile": 0.5}
+    return replace(
+        base,
+        slug="alt-short-pyramid-5-rank",
+        name="Шорт альтов · фильтр рейтинга · 5 монет",
+        summary="Тот же шорт SOL, AVAX, LINK, ETH и XRP, но вход только когда монета в слабой половине "
+                "рейтинга 27 монет по доходности за 28 дней: шорты сильных монет пропускаются.",
+        description=(
+            base.description + " Дополнительный фильтр: раз в сутки (по закрытию дня UTC) 27 ликвидных монет "
+            "ранжируются по доходности за 28 дней — как у нейтральной корзины. Сигнал на шорт исполняется, "
+            "только если монета в слабой половине рейтинга. Сделок примерно на 35% меньше, доходность "
+            "почти та же, просадка ниже: убираются шорты монет, которые сильнее рынка."
+        ),
+        entry_rules=base.entry_rules[:2] + [
+            "Фильтр рейтинга: по закрытым дневкам 27 монет (BTC, ETH, SOL, XRP, BNB, DOGE, ADA, AVAX, LINK, "
+            "LTC, BCH, TRX, XLM, ATOM, UNI, NEAR, APT, ARB, OP, INJ, FET, SUI, TIA, DYDX, XMR, ZEC, HYPE) "
+            "считается доходность за 28 дней; монеты с историей меньше 90 дней не участвуют. "
+            "Шорт — только если монета в слабой половине (перцентиль ≤ 0.5)",
+        ] + base.entry_rules[2:],
+        exit_rules=[r for r in base.exit_rules if not r.startswith("Вариант «Тейк 6%»")],
+        risk_notes=[
+            "Около 80% сделок убыточны: месяцы и даже годы могут быть около нуля (2023: +4%, 2026: +2.5%)",
+            "Просадка от стартового депозита на 2021–2026: до 20%, худший месяц −8.4%",
+            "2026 год (по 10.2026): +2.5% против +14.6% без фильтра — в отдельные периоды фильтр "
+            "отсекает и прибыльные шорты",
+            "Фильтр проверен один раз на отложенном периоде 07.2024–10.2026: доходность/просадка 0.83 "
+            "против 0.58 без фильтра; соседние пороги 0.4 и 0.6 тоже лучше базы",
+        ] + base.risk_notes[2:],
+        backtest_assumptions=base.backtest_assumptions + [
+            "Рейтинг — по закрытию прошлого дня UTC (Binance USDT-M, дневные close), без заглядывания вперёд",
+        ],
+        bot_preset={**base.bot_preset, "entry_signal": {**base.bot_preset["entry_signal"], "rank_filter": rank}},
+        variants=[
+            StrategyVariant(
+                key="conservative",
+                name="Консервативный",
+                description="Первый ордер каждого бота — 5% депозита ($250 на $5 000). Около 22% в год "
+                            "на 2021–2026, просадка до 20% от стартового депозита (без фильтра — 31%), "
+                            "худший месяц −8.4% (без фильтра −15.8%).",
+                first_order_pct_of_deposit=5.0,
+                preset_overrides={"entry_size_usdt": 250},
+                backtest_file="alt_short_pyramid_5_250_rank.json",
+                paper_forward_test="rank/short",
+            ),
+        ],
+    )
+
+
 def list_strategies() -> List[ReadyStrategy]:
     return STRATEGIES
 
 
 def get_strategy(slug: str) -> Optional[ReadyStrategy]:
     return next((s for s in STRATEGIES if s.slug == slug), None)
+
+
+# сразу после исходного шорта альтов — в списке они рядом
+STRATEGIES.insert(STRATEGIES.index(get_strategy("alt-short-pyramid-5")) + 1, _alt_short_rank())

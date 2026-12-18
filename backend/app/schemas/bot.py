@@ -6,6 +6,22 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+class RankFilterConfig(BaseModel):
+    """Фильтр входа по рейтингу доходности монет (research/xs_rank_filter.py): SHORT — только если монета
+    в слабой части рейтинга (перцентиль ≤ max_percentile), LONG — в сильной (≥ 1 − max_percentile)."""
+    universe: List[str] = Field(min_length=6, max_length=60)
+    lookback_days: int = Field(default=28, ge=2, le=365)
+    min_history_days: int = Field(default=90, ge=10, le=900)
+    max_percentile: float = Field(default=0.5, gt=0, lt=1)
+
+    @validator('universe', each_item=True)
+    def validate_universe_symbol(cls, v):
+        v = v.upper().strip()
+        if not v.endswith('USDT'):
+            raise ValueError('Only USDT pairs supported (e.g., BTCUSDT)')
+        return v
+
+
 class EntrySignalConfig(BaseModel):
     """Автоматический вход по сигналу индикатора вместо ручного/лимитного."""
 
@@ -48,6 +64,8 @@ class EntrySignalConfig(BaseModel):
     # Размер из риска: объём = risk_per_trade_usdt / стоп%, но не больше entry_size_usdt.
     # Работает только вместе с atr_stop_mult; None — объём = entry_size_usdt.
     risk_per_trade_usdt: Optional[float] = Field(default=None, gt=0, le=10000)
+    # Вход только если монета в нужной части рейтинга доходности; None — без фильтра
+    rank_filter: Optional[RankFilterConfig] = None
 
 
 class BasketConfig(BaseModel):

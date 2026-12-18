@@ -6,6 +6,10 @@ JSON бэктеста для карточки готовой стратегии 
 Сигнал и сопровождение — short_portfolio: режим 4h вниз + разворот Supertrend 15m,
 живой PositionCalculator, 4 ордера по 0.5%, стоп 2%, трейлинг 1U монеты.
 
+Фильтр рейтинга (--rank-max 0.5, research/xs_rank_filter.py): вход, только если монета в слабой части
+рейтинга доходности за 28 дней среди 27 монет бота-корзины xs-momentum-28 (перцентиль ≤ rank-max,
+по закрытию прошлого дня UTC).
+
 Запуск (backend и research в PYTHONPATH):
     python research/alt_short_pyramid_card.py --first-order 250 --out .../alt_short_pyramid_5.json
 """
@@ -19,6 +23,7 @@ import pandas as pd
 
 import donchian_pyramid as dp
 import short_portfolio as sp
+import xs_neutral as xn
 
 COINS = ['SOL', 'AVAX', 'LINK', 'ETH', 'XRP']
 DEPOSIT = 5000.0
@@ -91,6 +96,28 @@ def report(first_order, trades_by_coin, trailing):
     }
 
 
+def rank_table():
+    """Перцентиль доходности за 28 дней по 27 монетам корзины; закрытие дня d действует с d+1 00:00."""
+    xn.COINS = [c for c in xn.COINS if c != 'TON']
+    px, _ = xn.load()
+    mom = (px / px.shift(28) - 1).where(px.notna().cumsum() >= xn.MIN_HISTORY)
+    n = mom.notna().sum(axis=1)
+    pct = mom.rank(axis=1).sub(1).div((n - 1).replace(0, np.nan), axis=0)
+    pct.index = pct.index + pd.Timedelta(days=1)
+    return pct
+
+
+def rank_filter(data, rank_max):
+    pct = rank_table()
+    out = {}
+    for c, trades in data.items():
+        s = pct[c].dropna()
+        t = pd.DataFrame({'t': sp.GRID_IDX[[tr[0] for tr in trades]]})
+        v = pd.merge_asof(t, pd.DataFrame({'t': s.index, 'v': s.values}), on='t')['v'].values
+        out[c] = [tr for tr, p in zip(trades, v) if not np.isnan(p) and p <= rank_max]
+    return out
+
+
 def _setup(first_order, tp=100.0):
     global TP
     TP = tp
@@ -108,10 +135,13 @@ if __name__ == '__main__':
     ap.add_argument('--first-order', type=float, required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--tp', type=float, default=100.0, help='тейк, %% от средней; 100 — без тейка')
+    ap.add_argument('--rank-max', type=float, default=None, help='фильтр рейтинга: максимум перцентиля')
     args = ap.parse_args()
     _setup(args.first_order, args.tp)
     with Pool(initializer=_setup, initargs=(args.first_order, args.tp)) as pool:
         data = {c: d[STEP] for c, d in pool.map(_trades, COINS)}
+    if args.rank_max is not None:
+        data = rank_filter(data, args.rank_max)
     trailing = {f'{c}USDT': round(dp.vol_unit(sp.load_15m(c)), 1) for c in COINS}
     result = report(args.first_order, data, trailing)
     pnl, taken, open_n = sp.portfolio(data, len(COINS), 'first')
