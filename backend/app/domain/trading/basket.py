@@ -59,6 +59,17 @@ def targets(closes: Dict[str, List[float]], cfg: Dict) -> Optional[BasketTargets
     return BasketTargets(longs=ranked[-k:][::-1], shorts=ranked[:k], k=k, scores=scores, skipped=skipped)
 
 
+def percentiles(closes: Dict[str, List[float]], lookback: int, min_history: int) -> Dict[str, float]:
+    """Место монеты в рейтинге доходности за lookback закрытых дневок: 0 — самая слабая, 1 — самая сильная
+    (research/xs_rank_filter.py). Монеты с историей короче min_history в рейтинг не входят."""
+    need = max(min_history, lookback + 1)
+    scores = {s: momentum(c, lookback) for s, c in closes.items() if len(c) >= need and c[-1 - lookback] > 0}
+    if len(scores) < 2:
+        return {}
+    ranked = sorted(scores, key=lambda s: (scores[s], s))
+    return {s: i / (len(ranked) - 1) for i, s in enumerate(ranked)}
+
+
 def plan(held: Dict[str, str], new: BasketTargets, prev_k: Optional[int]) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
     """held — открытые позиции {монета: сторона}. Возвращает (закрыть, открыть) — списки (монета, сторона).
     Сначала закрытия, потом открытия: так на бирже не бывает лонга и шорта одной монеты сразу."""
