@@ -31,6 +31,12 @@ export interface EntrySignal {
   atr_stop_mult?: number | null;
   atr_period?: number;
   risk_per_trade_usdt?: number | null;
+  // канал входа: daily — по дневкам; signal — по donchian_entry_days свечам сигнального ТФ
+  donchian_channel?: 'daily' | 'signal';
+  // фильтр для donchian: дневка по нужную сторону EMA(trend_ema_period)
+  donchian_trend_filter?: boolean;
+  // ТФ проверки выхода; D — на закрытии дня
+  exit_timeframe?: '60' | '240' | 'D' | null;
 }
 
 /** StrategyConfig */

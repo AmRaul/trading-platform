@@ -108,7 +108,7 @@ class SignalEntryScheduler:
     async def _check_exits(self, bots, now_ms: int):
         for bot in bots:
             cfg = bot.config["entry_signal"]
-            interval = INTERVAL_MS[cfg.get("timeframe", "15")]
+            interval = INTERVAL_MS[CheckEntrySignalUseCase.exit_timeframe(cfg)]
             last_close = now_ms - now_ms % interval
             key = ("exit", bot.id)
             if self._last_checked.get(key) == last_close:

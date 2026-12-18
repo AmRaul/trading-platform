@@ -33,6 +33,14 @@ class EntrySignalConfig(BaseModel):
     # Выход: channel — пробой канала donchian_exit_days; ema — close ниже EMA(exit_ema_period) закрытых дневок
     donchian_exit_mode: str = Field(default="channel", pattern="^(channel|ema)$")
     exit_ema_period: int = Field(default=20, ge=2, le=200)
+    # Канал входа: daily — по закрытым дневкам (donchian_entry_days дней); signal — по
+    # donchian_entry_days предыдущим закрытым свечам сигнального ТФ (research/btc_search3.py, dc20_4h)
+    donchian_channel: str = Field(default="daily", pattern="^(daily|signal)$")
+    # Фильтр режима для donchian: вход только если close последней закрытой дневки по нужную
+    # сторону EMA(trend_ema_period) дневок. False — без фильтра (как у старых пресетов)
+    donchian_trend_filter: bool = False
+    # ТФ проверки выхода; None — тот же, что timeframe. D — выход по закрытию дневки
+    exit_timeframe: Optional[str] = Field(default=None, pattern="^(60|240|D)$")
     # Стоп от ATR на входе (research/donchian_single_entry.py): стоп = atr_stop_mult × ATR(atr_period)
     # закрытых дневок в % от цены входа, фиксируется на сделку и не двигается. None — выключено.
     atr_stop_mult: Optional[float] = Field(default=None, gt=0, le=10)

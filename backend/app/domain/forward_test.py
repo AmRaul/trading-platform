@@ -151,6 +151,46 @@ FORWARD_TEST_SETS: Dict[str, Dict] = {
         "parts": {"long": {"title": "Лонг · Donchian 20 · один вход · стоп ATR · выход EMA20 · 6 монет · Базовый",
                            "deposit_usdt": 6000, "max_drawdown_stop_pct": 25}},
     },
+    # Записано 2026-12-18 до старта (research/btc_search3.py, research/btc_donchian4h_card.py).
+    # Отбор на 2021-01 → 2024-07, подтверждена на споте 2018-03 → 2020-12; цифры ниже — 2021-01 → 2026-11.
+    "btc_donchian4h": {
+        "title": "BTC · Лонг · EMA200 + пробой Donchian 4h · стоп 2% · выход EMA20",
+        "role": "parallel",
+        "started": "2026-12-18",
+        "ends": "2027-02-18",
+        "deposit_usdt": 1000,
+        "compare_with": "donchian/long",
+        "expectations": {
+            "annual_return_pct": 26.3,
+            "max_drawdown_pct": 18.4,
+            "worst_month_pct": -8.2,
+            "month_p5_pct": -5.9,
+            "month_median_pct": 0.0,
+            "month_p95_pct": 22.3,
+            "months_positive_pct": 30,
+            "three_months_normal_pct": [-6.7, 37.8],
+            "worst_three_months_history_pct": -12.6,
+            "trades_per_month": 1.1,
+            "avg_trade_days": 8.4,
+            "win_rate_pct": 31.6,
+        },
+        "stop_criteria": [
+            "результат за любые 3 месяца хуже −15% ($150) — хуже худших 3 месяцев истории (−12.6%)",
+            "сверка: вход не на пробое максимума 20 свечей 4h при дневке выше EMA200, стоп не 2% от входа "
+            "или выход не на закрытии дневки ниже EMA20",
+        ],
+        "not_a_reason": [
+            "серия стопов: около 47% сделок закрываются стопом 2%",
+            "ни одной сделки за месяц: BTC ниже EMA200 дневок или в боковике без пробоя",
+            "месяц хуже Donchian 20/10 — сравнивать за весь период теста",
+        ],
+        "final": ("заменяет BTC-ногу Donchian 20/10 или делит с ней риск, если за период теста доходность/просадка "
+                  "не хуже BTC-ноги donchian/long и сделки совпадают с правилами; хуже — снимается"),
+        "notes": ("только BTC, сравнивать с BTC-ботом комплекта donchian/long (корреляция дневного PnL 0.6–0.75); "
+                  "за 2 месяца теста ожидается 2–3 сделки — вывод по одному периоду теста слабый"),
+        "parts": {"long": {"title": "BTC · Лонг · EMA200 + пробой Donchian 4h · стоп 2% · выход EMA20 · Базовый",
+                           "deposit_usdt": 1000, "max_drawdown_stop_pct": 25}},
+    },
 }
 
 
