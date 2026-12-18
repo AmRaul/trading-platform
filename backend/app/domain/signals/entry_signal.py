@@ -156,22 +156,38 @@ def evaluate_donchian_entry(
 ) -> EntrySignalResult:
     """LONG: close последней закрытой свечи сигнального ТФ выше максимума donchian_entry_days
     закрытых дневок (SHORT — ниже минимума). Условие уровня, не пересечения: как в бэктесте,
-    после выхода бот снова входит, если цена всё ещё выше канала."""
+    после выхода бот снова входит, если цена всё ещё выше канала.
+    donchian_channel=signal — канал по donchian_entry_days предыдущим закрытым свечам сигнального ТФ;
+    donchian_trend_filter — ещё и close последней закрытой дневки по нужную сторону EMA(trend_ema_period)."""
     days = cfg.get("donchian_entry_days", 20)
     if not signal_candles:
         return EntrySignalResult(False, reason="нет закрытых свечей")
-    level = _donchian_level(trend_candles, days, "high" if side == "LONG" else "low")
+    on_signal = cfg.get("donchian_channel", "daily") == "signal"
+    if on_signal:
+        level = _donchian_level(signal_candles[:-1], days, "high" if side == "LONG" else "low")
+        unit = "св."
+    else:
+        level = _donchian_level(trend_candles, days, "high" if side == "LONG" else "low")
+        unit = "д"
     if level is None:
-        return EntrySignalResult(False, reason=f"мало дневных свечей для канала {days} дней")
+        return EntrySignalResult(False, reason=f"мало свечей для канала {days}{unit}")
     close = float(signal_candles[-1]["close"])
     hit = close > level if side == "LONG" else close < level
-    reason = "сигнал" if hit else f"close {close:g} {'≤' if side == 'LONG' else '≥'} канал {days}д {level:g}"
+    reason = "сигнал" if hit else f"close {close:g} {'≤' if side == 'LONG' else '≥'} канал {days}{unit} {level:g}"
+    trend_ok = None
+    if cfg.get("donchian_trend_filter"):
+        trend = _trend_filter(side, trend_candles, cfg)
+        if isinstance(trend, str):
+            return EntrySignalResult(False, reason=trend)
+        trend_ok = trend[0]
+        if hit and not trend_ok:
+            hit, reason = False, "тренд против направления"
     atr = None
     if cfg.get("atr_stop_mult"):
         atr = atr_pct(trend_candles, cfg.get("atr_period", 14))
         if atr is None:
             return EntrySignalResult(False, reason="мало дневных свечей для ATR")
-    return EntrySignalResult(bool(hit), None, None, close, float(level), reason, atr_pct=atr)
+    return EntrySignalResult(bool(hit), None, trend_ok, close, float(level), reason, atr_pct=atr)
 
 
 def evaluate_donchian_exit(side: str, signal_candles: List[Dict], daily: Optional[List[Dict]],

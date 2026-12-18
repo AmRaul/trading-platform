@@ -137,32 +137,58 @@ def build_overlay(side: str, cfg: Dict, signal: List[Dict], trend: Optional[List
         ema_exit = cfg.get("donchian_exit_mode", "channel") == "ema"
         exit_days = cfg.get("donchian_exit_days", 10)
         exit_ema_p = cfg.get("exit_ema_period", 20)
+        on_signal = cfg.get("donchian_channel", "daily") == "signal"
+        trend_p = cfg.get("trend_ema_period") if cfg.get("donchian_trend_filter") else None
+        exit_daily = cfg.get("exit_timeframe") == "D"
         daily = daily or []
-        d_ema = _frame(daily)["close"].ewm(span=exit_ema_p, adjust=False).mean().values if daily else []
-        entry_lv, exit_lv, ent, ext = [], [], [], []
+        d_close = _frame(daily)["close"] if daily else None
+        d_ema = d_close.ewm(span=exit_ema_p, adjust=False).mean().values if daily else []
+        d_trend = d_close.ewm(span=trend_p, adjust=False).mean().values if daily and trend_p else []
+        entry_lv, exit_lv, trend_lv, ent, ext = [], [], [], [], []
         for i, c in enumerate(signal):
             j = _closed_index(daily, d_iv, c["timestamp"] + s_iv)
-            el = xl = None
-            if j + 1 >= days:
+            el = xl = tl = None
+            if on_signal:
+                if i >= days:
+                    win = signal[i - days: i]
+                    el = max(x["high"] for x in win) if side == "LONG" else min(x["low"] for x in win)
+            elif j + 1 >= days:
                 win = daily[j + 1 - days: j + 1]
                 el = max(x["high"] for x in win) if side == "LONG" else min(x["low"] for x in win)
+            trend_ok = True
+            if trend_p:
+                trend_ok = False
+                if j + 1 >= trend_p:
+                    tl = float(d_trend[j])
+                    dc = daily[j]["close"]
+                    trend_ok = dc > tl if side == "LONG" else dc < tl
             if ema_exit:
                 if j + 1 >= exit_ema_p * 3:
                     xl = float(d_ema[j])
             elif j + 1 >= exit_days:
                 win = daily[j + 1 - exit_days: j + 1]
                 xl = min(x["low"] for x in win) if side == "LONG" else max(x["high"] for x in win)
-            entry_lv.append(el), exit_lv.append(xl)
+            entry_lv.append(el), exit_lv.append(xl), trend_lv.append(tl)
             close = c["close"]
             # с atr_stop_mult живой бот без ATR (мало дневок) не входит
             atr_ok = not cfg.get("atr_stop_mult") or j + 1 >= cfg.get("atr_period", 14) + 1
-            ent.append(bool(closed[i] and atr_ok and el is not None and (close > el if side == "LONG" else close < el)))
-            ext.append(bool(closed[i] and xl is not None and (close < xl if side == "LONG" else close > xl)))
-        lines.append(_line("donchian_entry", f"Donchian {days}д (вход)", times, entry_lv, "step"))
+            ent.append(bool(closed[i] and atr_ok and trend_ok and el is not None
+                            and (close > el if side == "LONG" else close < el)))
+            x_close = close
+            if exit_daily:
+                # выход проверяется только на закрытии дневки — по её close
+                day_end = (c["timestamp"] + s_iv) % d_iv == 0
+                x_close = daily[j]["close"] if day_end and j >= 0 else None
+            ext.append(bool(closed[i] and xl is not None and x_close is not None
+                            and (x_close < xl if side == "LONG" else x_close > xl)))
+        unit = "св." if on_signal else "д"
+        lines.append(_line("donchian_entry", f"Donchian {days}{unit} (вход)", times, entry_lv, "step"))
+        if trend_p:
+            lines.append(_line("trend_ema_slow", f"EMA{trend_p} (D)", times, trend_lv, "step"))
         lines.append(_line("donchian_exit", f"EMA{exit_ema_p} дневок (выход)" if ema_exit
                            else f"Donchian {exit_days}д (выход)", times, exit_lv, "step"))
         for i in _first_of_runs(ent):
-            add_signal(i, "entry", f"close за каналом {days} дней")
+            add_signal(i, "entry", f"close за каналом {days}{unit}")
         for i in _first_of_runs(ext):
             add_signal(i, "exit", "сигнал выхода")
 

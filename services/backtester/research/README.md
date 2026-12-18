@@ -32,6 +32,10 @@ docker run --rm -v "$PWD":/w:ro -v /tmp/out:/out -w /w/services/backtester \
 | `donchian_ema_card.py` | карточка «Лонг · Donchian 20 · один вход · стоп ATR · выход EMA20» и ожидания форвард-теста (`--out`) |
 | `verify_donchian_ema_live.py` | сверка живого выхода по EMA20 и ATR с исследованием |
 | `entry_quality.py` | разбор входов: MAE/MFE у Donchian и шорта альтов (обучающий период) |
+| `btc_combo_search.py`, `btc_combo_15m.py` | BTC: перебор связок режим × вход × выход (MRC / EMA / Donchian), исполнение 1h и 15m |
+| `btc_search3.py` | BTC: пирамиды и точечный вход; отбор на 2021–2024, проверка на споте 2018–2020 |
+| `btc_donchian4h_card.py` | карточка «BTC · Лонг · EMA200 + пробой Donchian 4h · стоп 2% · выход EMA20» и ожидания форвард-теста |
+| `verify_btc_donchian4h_live.py` | сверка живого сигнала (канал 4h, фильтр EMA200, выход на закрытии дня) с исследованием |
 | `donchian_pyramid.py` | общие утилиты: загрузка данных, `vol_unit`, `SPLIT` (07.2024), симуляция |
 | `verify_supertrend_live.py` | сверка Supertrend бэктеста с живым расчётом |
 | остальные | ранние гипотезы (Donchian, MRC + Supertrend, straddle) |

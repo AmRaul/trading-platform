@@ -22,13 +22,22 @@ function donchianLabel(s: EntrySignal) {
   const stop = s.atr_stop_mult
     ? `, стоп ${s.atr_stop_mult} ATR${s.atr_period ?? 14} от входа, риск $${s.risk_per_trade_usdt ?? '—'}`
     : '';
-  return `Вход по пробою максимума ${s.donchian_entry_days ?? 20} дней, выход ${exit} (1h)${stop}`;
+  const tf = TF_LABEL[s.timeframe] ?? `${s.timeframe}m`;
+  const channel = s.donchian_channel === 'signal'
+    ? `${s.donchian_entry_days ?? 20} свечей ${tf}`
+    : `${s.donchian_entry_days ?? 20} дней`;
+  const filter = s.donchian_trend_filter && s.trend_ema_period
+    ? `, только при дневке выше EMA${s.trend_ema_period}`
+    : '';
+  const exitTf = s.exit_timeframe === 'D' ? 'на закрытии дня' : `(${tf})`;
+  return `Вход по пробою максимума ${channel}${filter}, выход ${exit} ${exitTf}${stop}`;
 }
 
 export function signalName(s: EntrySignal | null | undefined) {
   if (s?.type === 'donchian') {
     const stop = s.atr_stop_mult ? ` · стоп ${s.atr_stop_mult} ATR` : '';
-    return `Donchian ${s.donchian_entry_days ?? 20}/${donchianExit(s)}${stop}`;
+    const ch = s.donchian_channel === 'signal' ? `${TF_LABEL[s.timeframe] ?? s.timeframe} ` : '';
+    return `Donchian ${ch}${s.donchian_entry_days ?? 20}/${donchianExit(s)}${stop}`;
   }
   return s?.type === 'supertrend' ? `Supertrend ${s.timeframe}m` : 'MRC';
 }
