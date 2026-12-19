@@ -10,8 +10,8 @@ struct Bot: Decodable, Identifiable {
     let name: String
     let symbol: String
     let side: String              // LONG / SHORT / NEUTRAL (straddle)
-    let state: String             // IDLE, SIGNAL, PYRAMIDING, WAITING, STRADDLE…
-    let is_active: Bool
+    let state: String             // IDLE, SIGNAL, PYRAMIDING, WAITING, STRADDLE, BASKET…
+    let is_active: Bool           // старое поле, сервер его не обновляет — смотреть isRunning
     let total_pnl: Double
     let exchange: String          // cryptorg / bybit / bitget / paper
     let forward_test: String?
@@ -35,6 +35,8 @@ struct Bot: Decodable, Identifiable {
         }
     }
 
+    /// Работает ли бот — как на сайте: остановлен только в IDLE
+    var isRunning: Bool { state != "IDLE" }
     var isPaper: Bool { exchange == "paper" }
     var isStraddle: Bool { config?.bot_type == "straddle" }
 }

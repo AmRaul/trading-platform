@@ -62,7 +62,7 @@ struct StatusChip: View {
     var body: some View {
         let (text, color): (String, Color) =
             bot.open_position != nil ? ("в позиции", .profit)
-            : bot.is_active ? (Labels.botState(bot.state), .accentColor)
+            : bot.isRunning ? (Labels.botState(bot.state), .accentColor)
             : ("остановлен", .inactive)
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)

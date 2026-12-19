@@ -72,6 +72,7 @@ enum Labels {
         case "PYRAMIDING": "в позиции"
         case "WAITING": "ожидание"
         case "STRADDLE": "стрэддл"
+        case "BASKET": "корзина"
         default: state.lowercased()
         }
     }

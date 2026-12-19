@@ -67,7 +67,7 @@ struct TotalsCard: View {
                     Metric(title: "Реальные", value: real.signedUsdt, color: real.pnlColor)
                     Metric(title: "Бумага", value: paper.signedUsdt, color: paper.pnlColor)
                 } else {
-                    Metric(title: "Активных", value: "\(bots.filter(\.is_active).count) из \(bots.count)")
+                    Metric(title: "Активных", value: "\(bots.filter(\.isRunning).count) из \(bots.count)")
                     Metric(title: "В позиции", value: "\(bots.filter { $0.open_position != nil }.count)")
                 }
                 Metric(title: "Открыто", value: open.signedUsdt, color: open.pnlColor)
@@ -98,7 +98,7 @@ struct BotRow: View {
                     if showExchange { ExchangeBadge(exchange: bot.exchange) }
                 }
                 Text(title ?? (bot.open_position != nil ? "в позиции"
-                               : bot.is_active ? Labels.botState(bot.state) : "остановлен"))
+                               : bot.isRunning ? Labels.botState(bot.state) : "остановлен"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -124,6 +124,6 @@ struct BotRow: View {
 
     private var statusColor: Color {
         if bot.open_position != nil { return .profit }
-        return bot.is_active ? .accentColor : .inactive
+        return bot.isRunning ? .accentColor : .inactive
     }
 }
