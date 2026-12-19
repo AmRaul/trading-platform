@@ -86,12 +86,22 @@ final class LiveUpdates {
     /// PnL открытой позиции по последней цене; нет цены — то, что прислал сервер.
     /// total_size — объём в USDT, поэтому PnL = объём × изменение цены в % (как position_calculator.py).
     func unrealizedPnl(of bot: Bot) -> Double? {
+        if let legs = bot.basket?.legs, !legs.isEmpty {
+            return legs.map { legPnl($0) ?? 0 }.reduce(0, +)
+        }
         guard let position = bot.open_position else { return nil }
         guard let price = prices[bot.symbol], let avg = position.average_price, avg > 0 else {
             return position.unrealized_pnl
         }
         let move = (price - avg) / avg
         return position.total_size * (bot.side == "SHORT" ? -move : move)
+    }
+
+    /// PnL монеты корзины по живой цене; нет цены — то, что прислал сервер.
+    func legPnl(_ leg: BasketLeg) -> Double? {
+        guard let price = prices[leg.symbol], leg.entry_price > 0 else { return leg.unrealized_pnl }
+        let move = (price - leg.entry_price) / leg.entry_price
+        return leg.size_usdt * (leg.side == "SHORT" ? -move : move)
     }
 
     // MARK: - Внутренности
