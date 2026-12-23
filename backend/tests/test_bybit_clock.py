@@ -78,3 +78,8 @@ async def test_run_retries_once_after_timestamp_error():
         {"retCode": 0}])
     assert await ex._run(calls) == {"retCode": 0} and calls.call_count == 2
     bybit_clock.offset_ms, bybit_clock.last_correct = 0, 0.0
+
+
+def test_adapter_builds_with_real_pybit_and_skips_10002_retries():
+    ex = BybitExecutorAdapter(api_key="k", api_secret="s")
+    assert 10002 not in ex._client.retry_codes and 10006 in ex._client.retry_codes

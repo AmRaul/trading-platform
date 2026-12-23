@@ -40,8 +40,9 @@ class BybitExecutorAdapter:
     def __init__(self, api_key: str, api_secret: str, testnet: bool = False, hedge: bool = False):
         # 10002 (метка времени) pybit не повторяет: он лишь растит recv_window, а метку «из будущего»
         # это не лечит — три попытки впустую. Чиним поправку часов и повторяем сами (_run).
-        self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet,
-                            retry_codes={10006, 30034, 30035, 130035, 130150})
+        self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet)
+        # в конструктор pybit retry_codes не берёт (init=False) — только после создания
+        self._client.retry_codes = {10006, 30034, 30035, 130035, 130150}
         self._testnet = testnet
         self._hedge = hedge
 
