@@ -61,30 +61,28 @@ function legendHtml(b: Bar | null, prec: number) {
     + (b.volume !== undefined ? ` Vol ${compact(b.volume)}` : '');
 }
 
-/** Исполнения → стрелки: к свече, в которую попали; несколько в одной свече одной стороны — одна стрелка
- *  со средней ценой. Покупка — зелёная снизу, продажа — красная сверху. */
-export function fillMarkers(fills: Fill[], times: number[], prec: number): SeriesMarker<Time>[] {
+/** Исполнения → метки как на Bybit: стрелка остриём в цену исполнения, B — покупка, S — продажа.
+ *  Несколько в одной свече одной стороны — одна метка по средней цене. */
+export function fillMarkers(fills: Fill[], times: number[]): SeriesMarker<Time>[] {
   if (!times.length) return [];
-  const groups = new Map<string, { time: number; side: Fill['side']; action: Fill['action']; qty: number; value: number; n: number }>();
+  const groups = new Map<string, { time: number; side: Fill['side']; qty: number; value: number }>();
   for (const f of fills) {
     const t = Math.floor(f.time_ms / 1000);
     if (t < times[0]) continue;
     let lo = 0, hi = times.length - 1;   // последняя свеча, начавшаяся не позже исполнения
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (times[mid] <= t) lo = mid; else hi = mid - 1; }
-    const key = `${times[lo]}|${f.side}|${f.action}`;
-    const g = groups.get(key) ?? { time: times[lo], side: f.side, action: f.action, qty: 0, value: 0, n: 0 };
-    g.qty += f.qty; g.value += f.qty * f.price; g.n += 1;
+    const key = `${times[lo]}|${f.side}`;
+    const g = groups.get(key) ?? { time: times[lo], side: f.side, qty: 0, value: 0 };
+    g.qty += f.qty; g.value += f.qty * f.price;
     groups.set(key, g);
   }
-  return Array.from(groups.values()).sort((a, b) => a.time - b.time).map(g => {
+  return Array.from(groups.values()).filter(g => g.qty > 0).sort((a, b) => a.time - b.time).map(g => {
     const buy = g.side === 'buy';
-    // покупка открывает лонг или закрывает шорт, продажа — наоборот
-    const what = g.action === 'open' ? (buy ? 'лонг' : 'шорт') : g.action === 'close' ? (buy ? 'закр. шорт' : 'закр. лонг')
-      : (buy ? 'покупка' : 'продажа');
-    const price = g.qty ? g.value / g.qty : 0;
     return {
-      time: g.time as UTCTimestamp, position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown',
-      color: buy ? UP : DOWN, text: `${what} ${price.toFixed(prec)}${g.n > 1 ? ` ×${g.n}` : ''}`,
+      time: g.time as UTCTimestamp, price: g.value / g.qty,
+      // остриё — в цену: стрелка вверх — под ценой, вниз — над ней; буква — с другой стороны
+      position: buy ? 'atPriceBottom' : 'atPriceTop', shape: buy ? 'arrowUp' : 'arrowDown',
+      color: buy ? UP : DOWN, text: buy ? 'B' : 'S', size: 1,
     } as SeriesMarker<Time>;
   });
 }
@@ -221,7 +219,7 @@ export default function TerminalChart(props: Props) {
 
   function drawFills() {
     const p = propsRef.current;
-    markersRef.current?.setMarkers(fillMarkers(p.fills ?? [], p.data.candles.map(c => c.time), precRef.current));
+    markersRef.current?.setMarkers(fillMarkers(p.fills ?? [], p.data.candles.map(c => c.time)));
   }
 
   useEffect(() => { drawFills(); }, [props.fills]);
