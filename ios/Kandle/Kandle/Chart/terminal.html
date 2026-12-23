@@ -32,6 +32,7 @@ const TZ = -new Date().getTimezoneOffset() * 60;   // подписи време�
 const local = t => t + TZ;
 
 let chart = null, candles = null, volume = null, lastBar = null, viewKey = '', priceLines = [];
+let markers = null, barTimes = [], pendingFills = [];
 let prec = 2, touching = false;
 
 function precisionOf(p) { return p >= 1000 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : p >= 0.01 ? 5 : 8; }
@@ -94,6 +95,8 @@ function setCandles(data, palette) {
     priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
   });
   candles.setData(bars.map(({ volume, ...b }) => b));
+  markers = LC.createSeriesMarkers(candles, []);
+  barTimes = bars.map(b => b.time);
   // объём — снизу, своей шкалой без подписей, полупрозрачный цвет свечи
   volume = chart.addSeries(LC.HistogramSeries, {
     priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
@@ -123,6 +126,7 @@ function setCandles(data, palette) {
   if (saved) chart.timeScale().setVisibleLogicalRange(saved);
   else chart.timeScale().setVisibleLogicalRange({ from: bars.length - 60, to: bars.length + 4 });
   if (pendingLevels) { setLevels(pendingLevels); }
+  setFills(pendingFills);
 }
 
 /// Индикаторы с сервера: ценовые — поверх свечей, остальные (RSI, ATR) — каждый на своей панели снизу.
@@ -164,6 +168,33 @@ function setLevels(levels) {
   priceLines = levels.map(l => candles.createPriceLine({
     price: l.price, color: color[l.kind] || C.other, lineWidth: 1, axisLabelVisible: true, title: l.title,
     lineStyle: l.kind === 'draft' ? LC.LineStyle.Dotted : l.kind === 'entry' ? LC.LineStyle.Solid : LC.LineStyle.Dashed,
+  }));
+}
+
+/// Исполнения с биржи — стрелки на свечах: покупка зелёная снизу, продажа красная сверху.
+/// Несколько в одной свече одной стороны — одна стрелка со средней ценой и ×n.
+function setFills(fills) {
+  pendingFills = fills || [];
+  if (!markers || !C || !barTimes.length) return;
+  const groups = new Map();
+  for (const f of pendingFills) {
+    const t = local(Math.floor(f.time_ms / 1000));
+    if (t < barTimes[0]) continue;
+    let lo = 0, hi = barTimes.length - 1;   // последняя свеча, начавшаяся не позже исполнения
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (barTimes[mid] <= t) lo = mid; else hi = mid - 1; }
+    const key = barTimes[lo] + '|' + f.side + '|' + f.action;
+    const g = groups.get(key) || { time: barTimes[lo], side: f.side, action: f.action, qty: 0, value: 0, n: 0 };
+    g.qty += f.qty; g.value += f.qty * f.price; g.n += 1;
+    groups.set(key, g);
+  }
+  markers.setMarkers([...groups.values()].sort((a, b) => a.time - b.time).map(g => {
+    const buy = g.side === 'buy';
+    // покупка открывает лонг или закрывает шорт, продажа — наоборот
+    const what = g.action === 'open' ? (buy ? 'лонг' : 'шорт') : g.action === 'close' ? (buy ? 'закр. шорт' : 'закр. лонг')
+      : (buy ? 'покупка' : 'продажа');
+    const price = g.qty ? g.value / g.qty : 0;
+    return { time: g.time, position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown',
+             color: buy ? C.up : C.down, text: what + ' ' + price.toFixed(prec) + (g.n > 1 ? ' ×' + g.n : '') };
   }));
 }
 

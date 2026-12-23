@@ -31,6 +31,7 @@ final class TerminalStore {
             state = nil
             error = nil
             restTicker = nil   // у Bitget своя цена
+            marks.stop()       // марк-цены другого счёта (у Bitget свои) — до нового состояния не нужны
             if pollTask != nil { feed.start(symbol: symbol, source: marketSource, timeframe: timeframe) }
             Task {
                 async let price: Void = refreshTicker()
@@ -62,6 +63,33 @@ final class TerminalStore {
 
     /// Живой рынок монеты: стакан, цена и текущая свеча по WebSocket биржи.
     let feed = MarketFeed()
+    /// Марк-цены монет открытых позиций — PnL на экране двигается с каждым тиком
+    let marks = MarkFeed()
+
+    /// Состояние счёта для экрана: позиции и PnL — по живой марк-цене, если поток её дал.
+    /// Действия (закрыть, стопы) берут позиции отсюда же — размер и стороны в них серверные.
+    var liveState: TerminalState? {
+        guard var s = state, !marks.marks.isEmpty else { return state }
+        var delta = 0.0
+        s.positions = s.positions.map { p in
+            guard let mark = marks.marks[p.symbol] else { return p }
+            let live = p.marked(mark)
+            delta += live.unrealized_pnl - p.unrealized_pnl
+            return live
+        }
+        if delta != 0, var b = s.balance {
+            b.unrealized_pnl = b.unrealized_pnl.map { $0 + delta }
+            b.equity = b.equity.map { $0 + delta }
+            s.balance = b
+        }
+        return s
+    }
+
+    /// Следить за марк-ценами монет, по которым есть позиции (только пока идёт опрос).
+    private func watchMarks() {
+        guard pollTask != nil else { return }
+        marks.watch(Set(state?.positions.map(\.symbol) ?? []), source: marketSource)
+    }
     /// Запасная цена по REST — пока поток не подключился или оборвался.
     private var restTicker: MarketTicker?
 
@@ -107,6 +135,7 @@ final class TerminalStore {
         guard pollTask == nil else { return }
         feed.start(symbol: symbol, source: marketSource, timeframe: timeframe)
         pollTask = Task {
+            watchMarks()
             while !Task.isCancelled {
                 async let price: Void = refreshTicker()
                 // изменения счёта приходят сигналом сервера; опрос — запасной путь
@@ -121,6 +150,7 @@ final class TerminalStore {
         pollTask?.cancel()
         pollTask = nil
         feed.stop()
+        marks.stop()
     }
 
     /// Счёт для запросов: выбранный, если он ещё есть, иначе первый.
@@ -139,6 +169,7 @@ final class TerminalStore {
                 state = new
                 error = nil
                 lastStateAt = Date()
+                watchMarks()
             } catch {
                 guard key == accountKey else { return }
                 self.error = DataStore.message(error)
@@ -196,6 +227,13 @@ final class TerminalStore {
     func history(days: Int) async throws -> TerminalHistory {
         guard let path = basePath else { throw APIError(message: "Не выбран счёт") }
         return try await api.get("\(path)/history?days=\(days)")
+    }
+
+    /// Исполнения по монете с биржи — стрелки на графике: где купили, где продали.
+    func fills(symbol: String, days: Int) async throws -> [Fill] {
+        guard let path = basePath else { return [] }
+        let reply: FillsReply = try await api.get("\(path)/fills?symbol=\(symbol)&days=\(days)")
+        return reply.fills
     }
 
     func journal() async throws -> [JournalEntry] {

@@ -460,6 +460,42 @@ class BybitExecutorAdapter:
         closed.sort(key=lambda c: -c["closed_at_ms"])
         return {"ok": True, "positions": positions, "closed": closed, "days": days}
 
+    async def fills(self, symbol: str, days: int = 30, now_ms: Optional[int] = None) -> Dict:
+        """Исполнения по монете за days дней (Bybit execution/list, окнами по 7 дней) — точки входов и
+        выходов на графике: и ручные, и ботов. Только чтение. {"ok", "fills": [...]} по времени."""
+        import time as _time
+        now_ms = now_ms or int(_time.time() * 1000)
+        week = 7 * 24 * 3600 * 1000
+        start_limit = now_ms - days * 24 * 3600 * 1000
+        out, end = [], now_ms
+        try:
+            while end > start_limit:
+                start = max(start_limit, end - week)
+                cursor = None
+                for _ in range(10):
+                    kw = {"category": "linear", "symbol": symbol, "startTime": start, "endTime": end, "limit": 100}
+                    if cursor:
+                        kw["cursor"] = cursor
+                    resp = await self._run(lambda kw=kw: self._client.get_executions(**kw))
+                    if resp.get("retCode") != 0:
+                        return {"ok": False, "error": resp.get("retMsg")}
+                    result = resp.get("result", {})
+                    for r in result.get("list", []):
+                        if r.get("execType", "Trade") != "Trade":   # фандинг, ликвидационные сборы — не сделки
+                            continue
+                        closing = float(r.get("closedSize") or 0) > 0
+                        out.append({"time_ms": int(r.get("execTime") or 0), "price": float(r.get("execPrice") or 0),
+                                    "qty": float(r.get("execQty") or 0), "side": (r.get("side") or "").lower(),
+                                    "action": "close" if closing else "open"})
+                    cursor = result.get("nextPageCursor")
+                    if not cursor:
+                        break
+                end = start
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+        out.sort(key=lambda f: f["time_ms"])
+        return {"ok": True, "fills": out}
+
     async def api_key_info(self) -> Dict:
         """Права ключа (/v5/user/query-api): {"ok", "info"} — result ответа, или {"ok": False, "error"}."""
         for attempt in (1, 2):

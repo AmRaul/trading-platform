@@ -96,7 +96,13 @@ export interface JournalRow {
   success: boolean; error: string | null; qty: string | number | null;
 }
 
+/** Исполнение с биржи: где купили и где продали (и ручные, и ботов). action: null — биржа не сказала */
+export interface Fill { time_ms: number; price: number; qty: number; side: 'buy' | 'sell'; action: 'open' | 'close' | null }
+export interface FillsResponse { symbol: string; days: number; fills: Fill[] }
+
 export const terminalHistoryApi = {
+  fills: (a: AccountRef, symbol: string, days: number) =>
+    api.get<FillsResponse>(`${base(a)}/fills`, { params: { symbol, days } }),
   history: (a: AccountRef, days: number) => api.get<HistoryResponse>(`${base(a)}/history`, { params: { days } }),
   journal: (a: AccountRef, limit = 100) =>
     api.get<JournalRow[]>('/api/terminal/journal', { params: { exchange: a.exchange, account_id: a.id, limit } }),

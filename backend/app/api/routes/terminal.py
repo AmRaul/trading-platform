@@ -429,6 +429,24 @@ async def history(exchange: str, account_id: int, days: int = Query(7, ge=1, le=
             "wins": sum(1 for c in closed if c["pnl"] > 0), "count": len(closed)}
 
 
+@router.get("/{exchange}/{account_id}/fills")
+async def fills(exchange: str, account_id: int, symbol: str = Query(..., min_length=5, max_length=30),
+                days: int = Query(30, ge=1, le=90),
+                db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Исполнения по монете с биржи — где купили и где продали, для отметок на графике терминала."""
+    acc = await _account(db, current_user, exchange, account_id)
+    reader = reader_for(exchange, acc, timeout=65)
+    if reader is None:
+        raise HTTPException(status_code=400, detail="нет ключа чтения счёта — сделки недоступны")
+    try:
+        res = await asyncio.wait_for(reader.fills(_symbol(symbol), days=days), 60)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="биржа не ответила")
+    if not res.get("ok"):
+        raise HTTPException(status_code=502, detail=res.get("error") or "биржа не отдала сделки")
+    return {"symbol": _symbol(symbol), "days": days, "fills": res["fills"]}
+
+
 # ---------- скринер ----------
 
 # ---------- монеты биржи и избранное ----------

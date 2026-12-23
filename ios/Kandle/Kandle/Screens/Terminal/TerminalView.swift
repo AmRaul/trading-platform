@@ -110,9 +110,11 @@ struct TerminalView: View {
     }
 
     private func accountScreen(_ account: TradingAccount) -> some View {
+        ScrollViewReader { scroll in
         ScrollView {
             VStack(spacing: 12) {
-                BalanceHeader(account: account, state: terminal.state, error: terminal.error)
+                BalanceHeader(account: account, state: terminal.liveState, error: terminal.error)
+                    .id("top")
 
                 OrderForm(account: account) { isLimit in
                     withAnimation { section = isLimit ? .orders : .positions }
@@ -125,12 +127,12 @@ struct TerminalView: View {
                 }
                 .pickerStyle(.segmented)
 
-                if let state = terminal.state {
+                if let state = terminal.liveState {
                     switch section {
                     case .positions: positions(state, account: account)
                     case .orders: orders(state, account: account)
-                    case .history: HistoryList(accountKey: terminal.accountKey)
-                    case .journal: JournalList(accountKey: terminal.accountKey)
+                    case .history: HistoryList(accountKey: terminal.accountKey) { open($0, scroll) }
+                    case .journal: JournalList(accountKey: terminal.accountKey) { open($0, scroll) }
                     }
                 } else if terminal.error == nil {
                     ProgressView().padding(.top, 40)
@@ -141,6 +143,14 @@ struct TerminalView: View {
         }
         .refreshable { await terminal.refresh() }
         .disabled(terminal.isWorking)
+        }
+    }
+
+    /// Монета из истории или журнала — в терминал: график и форма на неё, экран наверх.
+    /// Раздел остаётся тем же — вернуться к списку можно, просто пролистав вниз.
+    private func open(_ symbol: String, _ scroll: ScrollViewProxy) {
+        terminal.symbol = symbol
+        withAnimation { scroll.scrollTo("top", anchor: .top) }
     }
 
     private func count(_ s: Section) -> String {

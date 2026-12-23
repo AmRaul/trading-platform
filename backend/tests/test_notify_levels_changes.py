@@ -246,3 +246,22 @@ async def test_account_overview_api_error():
     ex._run = AsyncMock(side_effect=RuntimeError("Invalid api key"))
     out = await ex.account_overview()
     assert out == {"ok": False, "error": "Invalid api key"}
+
+
+@pytest.mark.asyncio
+async def test_fills_skip_funding_and_mark_close():
+    from app.adapters.bybit_executor import BybitExecutorAdapter
+    ex = BybitExecutorAdapter.__new__(BybitExecutorAdapter)
+    client = MagicMock()
+    client.get_executions.side_effect = lambda **kw: {"retCode": 0, "result": {"list": [
+        {"execTime": "1700000200000", "execPrice": "61000", "execQty": "0.01", "side": "Sell", "execType": "Trade",
+         "closedSize": "0.01"},
+        {"execTime": "1700000150000", "execPrice": "60500", "execQty": "0.01", "side": "Sell", "execType": "Funding"},
+        {"execTime": "1700000100000", "execPrice": "60000", "execQty": "0.01", "side": "Buy", "execType": "Trade",
+         "closedSize": "0"},
+    ]}} if kw["endTime"] == 1700000300000 else {"retCode": 0, "result": {"list": []}}
+    ex._client = client
+    ex._run = AsyncMock(side_effect=lambda fn: fn())
+    out = await ex.fills("BTCUSDT", days=14, now_ms=1700000300000)
+    assert out["ok"] and [(f["side"], f["action"]) for f in out["fills"]] == [("buy", "open"), ("sell", "close")]
+    assert client.get_executions.call_count == 2   # два окна по 7 дней
