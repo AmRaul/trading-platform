@@ -10,8 +10,8 @@ struct Bot: Decodable, Identifiable {
     let name: String
     let symbol: String
     let side: String              // LONG / SHORT / NEUTRAL (straddle)
-    let state: String             // IDLE, SIGNAL, PYRAMIDING, WAITING, STRADDLE…
-    let is_active: Bool
+    let state: String             // IDLE, SIGNAL, PYRAMIDING, WAITING, STRADDLE, BASKET…
+    let is_active: Bool           // старое поле, сервер его не обновляет — смотреть isRunning
     let total_pnl: Double
     let exchange: String          // cryptorg / bybit / bitget / paper
     let forward_test: String?
@@ -24,6 +24,7 @@ struct Bot: Decodable, Identifiable {
     let account_id: Int?             // cryptorg
     let bybit_account_id: Int?       // bybit
     let exchange_account_id: Int?    // bitget
+    let basket: BasketState?         // только у корзины: ноги и итоги
 
     /// id счёта этого бота на его бирже (paper — нет счёта)
     var accountRef: String? {
@@ -35,8 +36,39 @@ struct Bot: Decodable, Identifiable {
         }
     }
 
+    /// Работает ли бот — как на сайте: остановлен только в IDLE
+    var isRunning: Bool { state != "IDLE" }
     var isPaper: Bool { exchange == "paper" }
     var isStraddle: Bool { config?.bot_type == "straddle" }
+    var isBasket: Bool { config?.bot_type == "basket" }
+}
+
+/// Состояние корзины (runtime_state + живой снимок сервера, services/basket_runner.py)
+struct BasketState: Decodable {
+    let legs: [BasketLeg]?
+    let unrealized_pnl: Double?
+    let realized: Double?             // зафиксировано на ребалансировках
+    let rebalances: Int?
+    let next_rebalance_ms: Double?
+    let failed_opens: [String]?
+    let last_error: String?
+
+    var nextRebalance: Date? {
+        guard let ms = next_rebalance_ms, ms > 0 else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+}
+
+/// Одна монета корзины: объём в USDT, цена входа, PnL по последней цене сервера
+struct BasketLeg: Decodable, Identifiable {
+    let symbol: String
+    let side: String
+    let size_usdt: Double
+    let entry_price: Double
+    let price: Double?
+    let unrealized_pnl: Double?
+
+    var id: String { symbol }
 }
 
 /// Настройки стратегии (часть полей StrategyConfig бэкенда — только то, что показываем).

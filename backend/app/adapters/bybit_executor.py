@@ -38,7 +38,10 @@ class BybitExecutorAdapter:
     _instruments: Dict[str, Tuple[Decimal, Decimal, Decimal]] = {}
 
     def __init__(self, api_key: str, api_secret: str, testnet: bool = False, hedge: bool = False):
-        self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet)
+        # 10002 (метка времени) pybit не повторяет: он лишь растит recv_window, а метку «из будущего»
+        # это не лечит — три попытки впустую. Чиним поправку часов и повторяем сами (_run).
+        self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet,
+                            retry_codes={10006, 30034, 30035, 130035, 130150})
         self._testnet = testnet
         self._hedge = hedge
 
@@ -162,7 +165,15 @@ class BybitExecutorAdapter:
         return f"не удалось выставить плечо {lev}x на Bybit: {msg}"
 
     async def _run(self, fn):
-        return await run_exchange(fn)
+        try:
+            return await run_exchange(fn)
+        except Exception as e:
+            if "10002" not in str(e):
+                raise
+            # часы разошлись с Bybit: поправка по числам из отказа (или новый замер) — и один повтор
+            if not bybit_clock.correct_from_error(str(e)):
+                await run_exchange(bybit_clock.sync)
+            return await run_exchange(fn)
 
     def _side(self, side: str) -> str:
         return "Buy" if side.lower() == "long" else "Sell"
@@ -459,6 +470,42 @@ class BybitExecutorAdapter:
             return {"ok": False, "error": str(e)[:300]}
         closed.sort(key=lambda c: -c["closed_at_ms"])
         return {"ok": True, "positions": positions, "closed": closed, "days": days}
+
+    async def fills(self, symbol: str, days: int = 30, now_ms: Optional[int] = None) -> Dict:
+        """Исполнения по монете за days дней (Bybit execution/list, окнами по 7 дней) — точки входов и
+        выходов на графике: и ручные, и ботов. Только чтение. {"ok", "fills": [...]} по времени."""
+        import time as _time
+        now_ms = now_ms or int(_time.time() * 1000)
+        week = 7 * 24 * 3600 * 1000
+        start_limit = now_ms - days * 24 * 3600 * 1000
+        out, end = [], now_ms
+        try:
+            while end > start_limit:
+                start = max(start_limit, end - week)
+                cursor = None
+                for _ in range(10):
+                    kw = {"category": "linear", "symbol": symbol, "startTime": start, "endTime": end, "limit": 100}
+                    if cursor:
+                        kw["cursor"] = cursor
+                    resp = await self._run(lambda kw=kw: self._client.get_executions(**kw))
+                    if resp.get("retCode") != 0:
+                        return {"ok": False, "error": resp.get("retMsg")}
+                    result = resp.get("result", {})
+                    for r in result.get("list", []):
+                        if r.get("execType", "Trade") != "Trade":   # фандинг, ликвидационные сборы — не сделки
+                            continue
+                        closing = float(r.get("closedSize") or 0) > 0
+                        out.append({"time_ms": int(r.get("execTime") or 0), "price": float(r.get("execPrice") or 0),
+                                    "qty": float(r.get("execQty") or 0), "side": (r.get("side") or "").lower(),
+                                    "action": "close" if closing else "open"})
+                    cursor = result.get("nextPageCursor")
+                    if not cursor:
+                        break
+                end = start
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:300]}
+        out.sort(key=lambda f: f["time_ms"])
+        return {"ok": True, "fills": out}
 
     async def api_key_info(self) -> Dict:
         """Права ключа (/v5/user/query-api): {"ok", "info"} — result ответа, или {"ok": False, "error"}."""

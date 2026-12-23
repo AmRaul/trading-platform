@@ -8,11 +8,12 @@ import Link from 'next/link';
 import { Minus, MousePointer2, Plus, Trash2 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import type { AccountRef, Candle, OrderPayload, TerminalOrder, TerminalPosition } from '@/lib/terminal';
-import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi } from '@/lib/terminal';
+import { EXCHANGE_NAME, accountKey, apiError, fmtPrice, fmtUsd, terminalApi, terminalHistoryApi } from '@/lib/terminal';
 import TerminalChart, { type ChartLine } from './TerminalChart';
 import OrderPanel from './OrderPanel';
 import AccountTabs from './AccountTabs';
 import TradingViewWidget from './TradingViewWidget';
+import { useMarkPrices, withMarks } from './useMarkPrices';
 import { useKline } from './useKline';
 import { useOrderbook, walls } from './useOrderbook';
 import type { MarketSource } from './marketFeeds';
@@ -125,7 +126,10 @@ function Terminal() {
     if (!ref) return;
     const mine = (d: any) => d.exchange === ref.exchange && d.account_id === ref.id;
     const offChanged = wsClient.subscribe('account_changed', (d) => {
-      if (mine(d)) qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
+      if (mine(d)) {
+        qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
+        qc.invalidateQueries({ queryKey: ['terminal-fills', accKey] });
+      }
     });
     const offStatus = wsClient.subscribe('account_stream', (d) => { if (mine(d)) setLiveAccount(d.live ? accKey : null); });
     const offClosed = wsClient.subscribe('__closed', () => setLiveAccount(null));
@@ -133,10 +137,22 @@ function Terminal() {
     return () => { unwatch(); offChanged(); offStatus(); offClosed(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref?.exchange, ref?.id]);
-  const state = stateQ.data;
+  // PnL и марк-цена позиций — по живому потоку биржи; размеры, стороны, ордера — с сервера
+  const marks = useMarkPrices(source, (stateQ.data?.positions ?? []).map(p => p.symbol));
+  const state = useMemo(() => withMarks(stateQ.data, marks), [stateQ.data, marks]);
+  // исполнения по монете — стрелки на графике; глубина — сколько видно свечей (1000), но не больше 90 дней
+  const tfMin = tf === 'D' ? 1440 : tf === 'W' ? 10080 : Number(tf) || 15;
+  const spanDays = tfMin * 1000 / 1440;
+  const fillDays = spanDays <= 7 ? 7 : spanDays <= 30 ? 30 : 90;
+  const fillsQ = useQuery({
+    queryKey: ['terminal-fills', accKey, symbol, fillDays],
+    queryFn: async () => (await terminalHistoryApi.fills(ref!, symbol, fillDays)).data,
+    enabled: ref !== null && view === 'kandle', refetchInterval: 60_000, refetchOnWindowFocus: false, retry: 0,
+  });
   const refreshState = () => {
     qc.invalidateQueries({ queryKey: ['terminal-state', accKey] });
     qc.invalidateQueries({ queryKey: ['terminal-journal', accKey] });
+    qc.invalidateQueries({ queryKey: ['terminal-fills', accKey] });
   };
 
   const onBar = useCallback((c: Candle) => setLive(c), []);
@@ -148,7 +164,8 @@ function Terminal() {
   const wallKey = wallsNow.map(w => `${w.side}${w.price}`).join(',');
   const bookWalls = useMemo(() => wallsNow, [wallKey]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  const symPositions = (state?.positions ?? []).filter(p => p.symbol === symbol);
+  // линии графика — по снимку сервера: пересоздавать их 4 раза в секунду нельзя, сорвётся перетаскивание
+  const symPositions = (stateQ.data?.positions ?? []).filter(p => p.symbol === symbol);
   const symOrders = (state?.orders ?? []).filter(o => o.symbol === symbol);
   const blockedSides = (state?.bot_managed ?? []).filter(b => b.symbol === symbol).map(b => b.side);
 
@@ -178,7 +195,7 @@ function Terminal() {
       if (preview.tp) out.push({ id: 'pv:tp', price: preview.tp, color: '#22c55e', style: 'dotted', title: 'TP?' });
     }
     return out;
-  }, [state, symbol, preview, bookWalls, caps.amend]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stateQ.data, symbol, preview, bookWalls, caps.amend]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- действия ----------
 
@@ -375,7 +392,7 @@ function Terminal() {
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="h-[62vh] min-h-[440px] bg-[#0b1013]">
             {view === 'tv' ? <TradingViewWidget symbol={symbol} timeframe={tf} source={source} /> : candlesQ.data ? (
-              <TerminalChart data={candlesQ.data} live={live} lines={lines} drawings={drawings} tool={tool}
+              <TerminalChart data={candlesQ.data} live={live} lines={lines} fills={fillsQ.data?.fills} drawings={drawings} tool={tool}
                 onDrawingTool={() => setTool('none')}
                 onAddDrawing={p => setDraw([...drawings, p])}
                 onRemoveDrawing={i => setDraw(drawings.filter((_, j) => j !== i))}

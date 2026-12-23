@@ -369,6 +369,39 @@ class BitgetTerminalAdapter:
         closed.sort(key=lambda c: -c["closed_at_ms"])
         return {"ok": True, "positions": [], "closed": closed, "days": days}
 
+    async def fills(self, symbol: str, days: int = 30, now_ms: Optional[int] = None) -> Dict:
+        """Исполнения по монете за days дней (fill-history, окнами по 7 дней), как fills у Bybit."""
+        now_ms = now_ms or int(time.time() * 1000)
+        week = 7 * 86_400_000
+        start_limit = now_ms - days * 86_400_000
+        out, end = [], now_ms
+        try:
+            while end > start_limit:
+                start = max(start_limit, end - week)
+                end_id = None
+                for _ in range(10):
+                    req = {"productType": PRODUCT, "symbol": symbol, "startTime": str(start), "endTime": str(end),
+                           "limit": "100"}
+                    if end_id:
+                        req["idLessThan"] = end_id
+                    data = (await self._ex.private_mix_get_v2_mix_order_fill_history(req)).get("data") or {}
+                    rows = data.get("fillList") or []
+                    for r in rows:
+                        ts = (r.get("tradeSide") or "").lower()
+                        # хедж: open / close; односторонний режим: buy_single / sell_single — не знаем
+                        action = "close" if "close" in ts else "open" if ts == "open" else None
+                        out.append({"time_ms": int(r.get("cTime") or 0), "price": _f(r.get("price")) or 0.0,
+                                    "qty": _amount(r.get("baseVolume")) or 0.0, "side": (r.get("side") or "").lower(),
+                                    "action": action})
+                    end_id = data.get("endId")
+                    if not rows or not end_id or len(rows) < 100:
+                        break
+                end = start
+        except Exception as e:
+            return {"ok": False, "error": _err(e)}
+        out.sort(key=lambda f: f["time_ms"])
+        return {"ok": True, "fills": out}
+
     async def key_info(self) -> Dict:
         """Права и IP ключа: классический счёт — /api/v2/spot/account/info, единый (UTA) — /api/v3/account/info.
         {"ok", "info"} — data ответа, или {"ok": False, "error"}."""

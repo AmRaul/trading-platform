@@ -62,7 +62,7 @@ struct StatusChip: View {
     var body: some View {
         let (text, color): (String, Color) =
             bot.open_position != nil ? ("в позиции", .profit)
-            : bot.is_active ? (Labels.botState(bot.state), .accentColor)
+            : bot.isRunning ? (Labels.botState(bot.state), .accentColor)
             : ("остановлен", .inactive)
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
@@ -93,6 +93,66 @@ struct PositionCard: View {
                 Metric(title: "Объём", value: position.total_size.usdt)
                 Metric(title: "Ордеров", value: "\(position.order_count) из \(maxOrders ?? position.order_count)")
                 Metric(title: "Открыта", value: position.opened_at.formatted(.relative(presentation: .named)))
+            }
+        }
+        .card()
+    }
+}
+
+// MARK: - Корзина
+
+/// Открытые монеты корзины: сторона, вход → цена сейчас, PnL каждой и общий итог.
+struct BasketCard: View {
+    let basket: BasketState
+    @Environment(LiveUpdates.self) private var live
+
+    private var legs: [BasketLeg] {
+        (basket.legs ?? []).sorted { ($0.side, $0.symbol) < ($1.side, $1.symbol) }
+    }
+
+    var body: some View {
+        let open = legs.map { live.legPnl($0) ?? 0 }.reduce(0, +)
+        VStack(alignment: .leading, spacing: 12) {
+            CardTitle("Корзина · \(legs.count) монет")
+            MetricsGrid {
+                Metric(title: "Открыто", value: open.signedUsdt, color: open.pnlColor)
+                if let realized = basket.realized {
+                    Metric(title: "Зафиксировано", value: realized.signedUsdt, color: realized.pnlColor)
+                }
+                if let next = basket.nextRebalance {
+                    Metric(title: "Ребалансировка", value: next.formatted(.relative(presentation: .named)))
+                }
+            }
+            if let failed = basket.failed_opens, !failed.isEmpty {
+                Text("Не открылись: \(failed.joined(separator: ", "))")
+                    .font(.caption)
+                    .foregroundStyle(.loss)
+            }
+            ForEach(legs) { leg in
+                let pnl = live.legPnl(leg)
+                let price = live.prices[leg.symbol] ?? leg.price
+                HStack(spacing: 8) {
+                    Text(leg.symbol.replacingOccurrences(of: "USDT", with: ""))
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 56, alignment: .leading)
+                    SideBadge(side: leg.side)
+                    Text("\(leg.entry_price.price) → \(price?.price ?? "—")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(pnl?.signedUsdt ?? "—")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle((pnl ?? 0).pnlColor)
+                        if let pnl, leg.size_usdt > 0 {
+                            Text(String(format: "%+.1f%%", pnl / leg.size_usdt * 100))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
         }
         .card()

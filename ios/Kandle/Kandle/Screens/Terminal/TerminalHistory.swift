@@ -4,6 +4,8 @@ import SwiftUI
 /// Грузится при открытии раздела и по «потянуть вниз», без опроса.
 struct HistoryList: View {
     let accountKey: String?
+    /// Тап по сделке — монета в терминал (график, форма)
+    let onSelect: (String) -> Void
 
     @Environment(TerminalStore.self) private var terminal
     @State private var days = 7
@@ -25,7 +27,8 @@ struct HistoryList: View {
                     hint("Закрытых сделок за \(days) дн. нет", icon: "clock")
                 }
                 ForEach(history.closed.sorted { $0.closed_at_ms > $1.closed_at_ms }) { trade in
-                    row(trade)
+                    Button { onSelect(trade.symbol) } label: { row(trade) }
+                        .buttonStyle(.plain)
                 }
             } else if let error {
                 hint(error, icon: "exclamationmark.triangle")
@@ -81,6 +84,7 @@ struct HistoryList: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .contentShape(.rect)
         .card()
     }
 }
@@ -88,6 +92,7 @@ struct HistoryList: View {
 /// Журнал терминала: каждое действие из приложения и с сайта — что просили и чем кончилось.
 struct JournalList: View {
     let accountKey: String?
+    let onSelect: (String) -> Void
 
     @Environment(TerminalStore.self) private var terminal
     @State private var entries: [JournalEntry]?
@@ -97,7 +102,11 @@ struct JournalList: View {
         VStack(spacing: 10) {
             if let entries {
                 if entries.isEmpty { hint("Действий в терминале ещё не было", icon: "list.bullet.rectangle") }
-                ForEach(entries) { row($0) }
+                ForEach(entries) { e in
+                    Button { if let s = e.symbol { onSelect(s) } } label: { row(e) }
+                        .buttonStyle(.plain)
+                        .disabled(e.symbol == nil)
+                }
             } else if let error {
                 hint(error, icon: "exclamationmark.triangle")
             } else {
@@ -138,6 +147,7 @@ struct JournalList: View {
                 }
             }
         }
+        .contentShape(.rect)
         .card()
     }
 

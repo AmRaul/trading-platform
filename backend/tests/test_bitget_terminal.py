@@ -164,3 +164,17 @@ async def test_wallet_balance_zero_is_a_balance():
     ad = BitgetTerminalAdapter("k", "s", "p", client=SimpleNamespace(private_mix_get_v2_mix_account_accounts=accounts))
     bal = await ad.wallet_balance()
     assert bal["ok"] and bal["equity"] == 0.0 and bal["available"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_fills_map_side_and_action():
+    c = _client(private_mix_get_v2_mix_order_fill_history=AsyncMock(return_value={"data": {"fillList": [
+        {"cTime": "1700000200000", "price": "90", "baseVolume": "3", "side": "buy", "tradeSide": "close"},
+        {"cTime": "1700000100000", "price": "100", "baseVolume": "3", "side": "sell", "tradeSide": "open"},
+        {"cTime": "1700000150000", "price": "95", "baseVolume": "1", "side": "buy", "tradeSide": "buy_single"},
+    ], "endId": None}}))
+    res = await BitgetTerminalAdapter("k", "s", "p", client=c).fills("SOLUSDT", days=7, now_ms=1700000500000)
+    assert res["ok"]
+    assert [(f["side"], f["action"], f["price"]) for f in res["fills"]] == [
+        ("sell", "open", 100.0), ("buy", None, 95.0), ("buy", "close", 90.0)]
+    assert c.private_mix_get_v2_mix_order_fill_history.call_args.args[0]["symbol"] == "SOLUSDT"

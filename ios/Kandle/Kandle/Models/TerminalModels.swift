@@ -15,9 +15,9 @@ struct TerminalCaps: Decodable {
 
 struct TerminalState: Decodable {
     let account: Account
-    let balance: Balance?
+    var balance: Balance?
     let balance_error: String?
-    let positions: [TerminalPosition]
+    var positions: [TerminalPosition]
     let orders: [TerminalOrder]
     let orders_error: String?
     /// Монеты и стороны, которые ведут боты на этом счёте: туда ручной ордер сервер не пустит.
@@ -42,10 +42,10 @@ struct TerminalState: Decodable {
     }
 
     struct Balance: Decodable {
-        let equity: Double?          // с нереализованным PnL
+        var equity: Double?          // с нереализованным PnL
         let wallet: Double?
         let available: Double?       // свободно под новые позиции
-        let unrealized_pnl: Double?
+        var unrealized_pnl: Double?
         let margin: Double?
     }
 }
@@ -55,9 +55,9 @@ struct TerminalPosition: Decodable, Identifiable {
     let side: String                 // LONG / SHORT
     let size: Double                 // в монетах
     let avg_price: Double
-    let mark_price: Double
+    var mark_price: Double
     let value_usdt: Double
-    let unrealized_pnl: Double
+    var unrealized_pnl: Double
     let leverage: String?            // биржи отдают строкой: "5"
     let stop_loss: Double?
     let take_profit: Double?
@@ -73,6 +73,15 @@ struct TerminalPosition: Decodable, Identifiable {
     var id: String { "\(symbol)-\(side)" }
     var isLong: Bool { side == "LONG" }
     var openedAt: Date? { opened_at_ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+    /// Та же позиция по живой марк-цене: к PnL биржи прибавляем движение марк-цены с её снимка —
+    /// комиссии и прочее, что биржа уже учла, остаются как были.
+    func marked(_ mark: Double) -> TerminalPosition {
+        var p = self
+        p.unrealized_pnl += (mark - mark_price) * size * (isLong ? 1 : -1)
+        p.mark_price = mark
+        return p
+    }
+
     /// PnL в % от маржи нет смысла считать без плеча биржи — показываем от объёма, как изменение цены.
     var movePercent: Double {
         guard avg_price > 0 else { return 0 }
@@ -328,6 +337,20 @@ struct TerminalHistory: Decodable {
         var id: String { "\(symbol)-\(side)-\(closed_at_ms)-\(qty)" }
         var closedAt: Date { Date(timeIntervalSince1970: Double(closed_at_ms) / 1000) }
     }
+}
+
+/// GET /api/terminal/{exchange}/{id}/fills — исполнение с биржи (и ручное, и бота).
+/// side — buy / sell; action — open / close, nil — биржа не сказала (Bitget в одностороннем режиме).
+struct Fill: Codable, Equatable {
+    let time_ms: Int
+    let price: Double
+    let qty: Double
+    let side: String
+    let action: String?
+}
+
+struct FillsReply: Decodable {
+    let fills: [Fill]
 }
 
 /// GET /api/terminal/journal — что делали в терминале: каждое действие, удачное или нет.

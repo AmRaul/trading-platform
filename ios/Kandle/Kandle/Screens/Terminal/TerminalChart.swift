@@ -23,6 +23,10 @@ struct TerminalChart: View {
     /// Включённые индикаторы — ключи через запятую, как на сайте
     @AppStorage("terminalIndicators") private var indicatorsRaw = "ema:20,ema:200"
     @State private var candlesJSON: Data?
+    /// Исполнения по монете — стрелки на свечах; пусто — нет сделок или биржа не ответила
+    @State private var fills: [Fill] = []
+    /// Чьи это сделки: "счёт|монета" — сменили монету, старые стрелки не рисуем, пока не пришли новые
+    @State private var fillsOwner = ""
     @State private var error: String?
     @State private var toNow = 0
     @State private var fullscreen = false
@@ -66,6 +70,14 @@ struct TerminalChart: View {
             // свечи с сервера: при смене монеты/ТФ сразу, дальше раз в 5 минут (живая свеча идёт из потока)
             while !Task.isCancelled {
                 await load()
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+        // сделки: при смене монеты, счёта или позиции по ней — сразу, дальше раз в 5 минут
+        .task(id: fillsKey) {
+            guard isOpen, !useTV else { return }
+            while !Task.isCancelled {
+                await loadFills()
                 try? await Task.sleep(for: .seconds(300))
             }
         }
@@ -140,7 +152,7 @@ struct TerminalChart: View {
                                   drawingTools: isFullscreen)
         } else {
             ZStack {
-                TerminalChartWebView(candles: candlesJSON, bar: liveBar, levels: levelsJSON, toNow: toNow,
+                TerminalChartWebView(candles: candlesJSON, bar: liveBar, levels: levelsJSON, fills: fillsJSON, toNow: toNow,
                                      verticalDrag: isFullscreen, onTap: onTap)
                 if candlesJSON == nil {
                     if let error {
@@ -159,6 +171,38 @@ struct TerminalChart: View {
     private var source: String { account.exchange == "bitget" ? "bitget" : "bybit" }
     private var loadKey: String {
         "\(terminal.symbol)|\(terminal.timeframe)|\(source)|\(isOpen)|\(useTV)|\(indicatorSpec)"
+    }
+
+    /// Глубина сделок — сколько видно свечей (500), округлённо: 7, 30 или 90 дней
+    private var fillDays: Int {
+        let minutes = terminal.timeframe == "D" ? 1440 : Int(terminal.timeframe) ?? 15
+        let span = Double(minutes * 500) / 1440
+        return span <= 7 ? 7 : span <= 30 ? 30 : 90
+    }
+
+    /// Меняется, когда по монете открылась, закрылась или изменилась позиция — тогда сделки перечитать
+    private var fillsKey: String {
+        let symbol = terminal.symbol
+        let pos = (terminal.state?.positions ?? []).filter { $0.symbol == symbol }
+            .map { "\($0.side)\($0.size)" }.joined(separator: ",")
+        return "\(terminal.accountKey ?? "")|\(symbol)|\(fillDays)|\(isOpen)|\(useTV)|\(pos)"
+    }
+
+    private func loadFills() async {
+        let symbol = terminal.symbol, key = terminal.accountKey
+        do {
+            let new = try await terminal.fills(symbol: symbol, days: fillDays)
+            guard symbol == terminal.symbol, key == terminal.accountKey else { return }
+            fills = new
+            fillsOwner = "\(key ?? "")|\(symbol)"
+        } catch {
+            // нет ключа чтения или биржа не ответила — график без стрелок, свечи важнее
+        }
+    }
+
+    private var fillsJSON: Data {
+        guard fillsOwner == "\(terminal.accountKey ?? "")|\(terminal.symbol)" else { return Data("[]".utf8) }
+        return (try? JSONEncoder().encode(fills)) ?? Data("[]".utf8)
     }
 
     /// Свеча из потока — только если поток про ту же монету и таймфрейм.
@@ -237,6 +281,7 @@ struct TerminalChartWebView: UIViewRepresentable {
     let candles: Data?
     let bar: MarketFeed.Bar?
     let levels: Data
+    let fills: Data
     let toNow: Int
     /// Во весь экран — палец двигает график и по вертикали; на экране терминала — нет (там свайп листает экран).
     var verticalDrag = false
@@ -264,7 +309,7 @@ struct TerminalChartWebView: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {
         context.coordinator.onTap = onTap
         context.coordinator.verticalDrag = verticalDrag
-        context.coordinator.apply(candles: candles, bar: bar, levels: levels, toNow: toNow)
+        context.coordinator.apply(candles: candles, bar: bar, levels: levels, fills: fills, toNow: toNow)
     }
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
@@ -279,19 +324,25 @@ struct TerminalChartWebView: UIViewRepresentable {
         private var shownCandles: Data?
         private var shownBar: MarketFeed.Bar?
         private var shownLevels: Data?
+        private var shownFills: Data?
         private var shownToNow = 0
-        private var pending: (candles: Data?, bar: MarketFeed.Bar?, levels: Data, toNow: Int)?
+        private var pending: (candles: Data?, bar: MarketFeed.Bar?, levels: Data, fills: Data, toNow: Int)?
 
-        func apply(candles: Data?, bar: MarketFeed.Bar?, levels: Data, toNow: Int) {
-            guard ready, let web else { pending = (candles, bar, levels, toNow); return }
+        func apply(candles: Data?, bar: MarketFeed.Bar?, levels: Data, fills: Data, toNow: Int) {
+            guard ready, let web else { pending = (candles, bar, levels, fills, toNow); return }
             if let candles, candles != shownCandles {
                 shownCandles = candles
-                shownLevels = nil      // график пересоздан — линии заново
+                shownLevels = nil      // график пересоздан — линии и стрелки заново
+                shownFills = nil
                 web.evaluateJavaScript("setVertical(\(verticalDrag)); setCandles(\(String(decoding: candles, as: UTF8.self)), \(ChartPalette.json))")
             }
             if levels != shownLevels {
                 shownLevels = levels
                 web.evaluateJavaScript("setLevels(\(String(decoding: levels, as: UTF8.self)))")
+            }
+            if fills != shownFills {
+                shownFills = fills
+                web.evaluateJavaScript("setFills(\(String(decoding: fills, as: UTF8.self)))")
             }
             if let bar, bar != shownBar, let json = try? JSONEncoder().encode(bar) {
                 shownBar = bar
@@ -307,7 +358,7 @@ struct TerminalChartWebView: UIViewRepresentable {
             switch message.name {
             case "ready":
                 ready = true
-                if let p = pending { pending = nil; apply(candles: p.candles, bar: p.bar, levels: p.levels, toNow: p.toNow) }
+                if let p = pending { pending = nil; apply(candles: p.candles, bar: p.bar, levels: p.levels, fills: p.fills, toNow: p.toNow) }
             case "tap":
                 if let price = (message.body as? NSNumber)?.doubleValue, price > 0 { onTap?(price) }
             default:

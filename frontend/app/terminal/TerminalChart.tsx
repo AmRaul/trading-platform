@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ChartDrawings from '@/components/ChartDrawings';
-import type { IChartApi, IPriceLine, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
-import type { Candle, CandlesResponse } from '@/lib/terminal';
+import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, SeriesMarker, Time, UTCTimestamp } from 'lightweight-charts';
+import type { Candle, CandlesResponse, Fill } from '@/lib/terminal';
 
 export interface ChartLine {
   id: string;
@@ -19,6 +19,8 @@ interface Props {
   data: CandlesResponse;
   live: Candle | null;
   lines: ChartLine[];
+  /** Исполнения по монете — стрелки на свечах: где купили, где продали */
+  fills?: Fill[];
   drawings: number[];
   tool: 'none' | 'hline';
   onAddDrawing: (price: number) => void;
@@ -59,6 +61,34 @@ function legendHtml(b: Bar | null, prec: number) {
     + (b.volume !== undefined ? ` Vol ${compact(b.volume)}` : '');
 }
 
+/** Исполнения → стрелки: к свече, в которую попали; несколько в одной свече одной стороны — одна стрелка
+ *  со средней ценой. Покупка — зелёная снизу, продажа — красная сверху. */
+export function fillMarkers(fills: Fill[], times: number[], prec: number): SeriesMarker<Time>[] {
+  if (!times.length) return [];
+  const groups = new Map<string, { time: number; side: Fill['side']; action: Fill['action']; qty: number; value: number; n: number }>();
+  for (const f of fills) {
+    const t = Math.floor(f.time_ms / 1000);
+    if (t < times[0]) continue;
+    let lo = 0, hi = times.length - 1;   // последняя свеча, начавшаяся не позже исполнения
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (times[mid] <= t) lo = mid; else hi = mid - 1; }
+    const key = `${times[lo]}|${f.side}|${f.action}`;
+    const g = groups.get(key) ?? { time: times[lo], side: f.side, action: f.action, qty: 0, value: 0, n: 0 };
+    g.qty += f.qty; g.value += f.qty * f.price; g.n += 1;
+    groups.set(key, g);
+  }
+  return Array.from(groups.values()).sort((a, b) => a.time - b.time).map(g => {
+    const buy = g.side === 'buy';
+    // покупка открывает лонг или закрывает шорт, продажа — наоборот
+    const what = g.action === 'open' ? (buy ? 'лонг' : 'шорт') : g.action === 'close' ? (buy ? 'закр. шорт' : 'закр. лонг')
+      : (buy ? 'покупка' : 'продажа');
+    const price = g.qty ? g.value / g.qty : 0;
+    return {
+      time: g.time as UTCTimestamp, position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown',
+      color: buy ? UP : DOWN, text: `${what} ${price.toFixed(prec)}${g.n > 1 ? ` ×${g.n}` : ''}`,
+    } as SeriesMarker<Time>;
+  });
+}
+
 function precisionOf(price: number) {
   return price >= 1000 ? 2 : price >= 10 ? 3 : price >= 1 ? 4 : price >= 0.01 ? 5 : 8;
 }
@@ -72,6 +102,7 @@ export default function TerminalChart(props: Props) {
   const indRef = useRef<Map<string, ISeriesApi<'Line'>>>(new Map());
   const lcRef = useRef<typeof import('lightweight-charts') | null>(null);
   const priceLinesRef = useRef<{ spec: ChartLine; line: IPriceLine }[]>([]);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const legendRef = useRef<HTMLDivElement>(null);
   const precRef = useRef(2);
   const hoverRef = useRef(false);   // курсор над свечой — строка про неё, а не про последнюю
@@ -114,6 +145,7 @@ export default function TerminalChart(props: Props) {
         priceFormat: { type: 'price', precision: prec, minMove: 1 / 10 ** prec },
       });
       candlesRef.current = candles;
+      markersRef.current = lc.createSeriesMarkers(candles, []);
       setApi({ chart, series: candles });
       const vol = chart.addSeries(lc.HistogramSeries, {
         priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
@@ -155,6 +187,7 @@ export default function TerminalChart(props: Props) {
       chartRef.current = null;
       candlesRef.current = null;
       volRef.current = null;
+      markersRef.current = null;
       indRef.current = new Map();
       priceLinesRef.current = [];
     };
@@ -183,7 +216,15 @@ export default function TerminalChart(props: Props) {
       indRef.current.get(l.key)?.setData(l.points.map(p => ({ time: p.time as UTCTimestamp, value: p.value })));
     }
     if (!hoverRef.current) showLegend(lastBar());
+    drawFills();
   }
+
+  function drawFills() {
+    const p = propsRef.current;
+    markersRef.current?.setMarkers(fillMarkers(p.fills ?? [], p.data.candles.map(c => c.time), precRef.current));
+  }
+
+  useEffect(() => { drawFills(); }, [props.fills]);
 
   // обновление данных (раз в минуту) — без пересоздания графика
   useEffect(() => { setAll(); }, [data]);  // eslint-disable-line react-hooks/exhaustive-deps

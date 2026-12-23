@@ -32,7 +32,7 @@ class OpError(Exception):
 WHITELIST = {
     "terminal": {"wallet_balance", "open_positions", "open_orders", "place", "cancel", "amend_price",
                  "mark_price", "set_stops", "close"},
-    "reader": {"wallet_balance", "open_positions", "other_wallets", "check_key", "account_overview"},
+    "reader": {"wallet_balance", "open_positions", "other_wallets", "check_key", "account_overview", "fills"},
     "bot": {"update_stop_and_tp"},
 }
 

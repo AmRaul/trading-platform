@@ -42,6 +42,10 @@ struct BotDetailView: View {
                     BotControls(bot: bot) { await reload() }
                 }
 
+                if bot.isBasket, let basket = bot.basket {
+                    BasketCard(basket: basket)
+                }
+
                 if let position = bot.open_position {
                     PositionCard(position: position, maxOrders: bot.config?.order_count,
                                  price: live.prices[bot.symbol])
@@ -78,7 +82,7 @@ struct BotDetailView: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { LiveBadge() } }
         .refreshable { await reload() }
         .task {
-            live.watch([bot.symbol])
+            live.watch([bot.symbol] + (bot.basket?.legs?.map(\.symbol) ?? []))
             if trades == nil { await loadTrades() }
         }
         // бота перечитывает хранилище; здесь — только его сделки

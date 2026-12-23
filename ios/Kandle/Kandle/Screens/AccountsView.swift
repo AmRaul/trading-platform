@@ -84,7 +84,7 @@ private struct AccountRow: View {
 
             MetricsGrid {
                 Metric(title: "Баланс", value: balance?.balance?.equity?.usdt ?? "—")
-                Metric(title: "Ботов", value: "\(bots.filter(\.is_active).count) из \(bots.count)")
+                Metric(title: "Ботов", value: "\(bots.filter(\.isRunning).count) из \(bots.count)")
                 Metric(title: "В позиции", value: "\(bots.filter { $0.open_position != nil }.count)")
             }
 

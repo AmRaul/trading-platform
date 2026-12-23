@@ -74,8 +74,8 @@ enum StatusFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: true
         case .inPosition: bot.open_position != nil
-        case .waiting: bot.is_active && bot.open_position == nil
-        case .stopped: !bot.is_active && bot.open_position == nil
+        case .waiting: bot.isRunning && bot.open_position == nil
+        case .stopped: !bot.isRunning && bot.open_position == nil
         }
     }
 }
@@ -126,7 +126,7 @@ enum BotSortOrder: String, CaseIterable, Identifiable {
     func areInOrder(_ a: Bot, _ b: Bot) -> Bool {
         switch self {
         case .openPnl:
-            let rank = { (bot: Bot) in bot.open_position != nil ? 0 : bot.is_active ? 1 : 2 }
+            let rank = { (bot: Bot) in bot.open_position != nil ? 0 : bot.isRunning ? 1 : 2 }
             if rank(a) != rank(b) { return rank(a) < rank(b) }
             return abs(a.open_position?.unrealized_pnl ?? 0) > abs(b.open_position?.unrealized_pnl ?? 0)
         case .totalPnl: return a.total_pnl > b.total_pnl
