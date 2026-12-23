@@ -129,6 +129,13 @@ function setCandles(data, palette) {
   setFills(pendingFills);
 }
 
+/// Бары без значения — разрыв линии, а не прямая через пропуск (Supertrend ↑/↓)
+function withGaps(points) {
+  const byTime = new Map(points.map(p => [local(p.time), p.value]));
+  const first = points.length ? local(points[0].time) : Infinity;
+  return barTimes.filter(t => t >= first).map(t => byTime.has(t) ? { time: t, value: byTime.get(t) } : { time: t });
+}
+
 /// Индикаторы с сервера: ценовые — поверх свечей, остальные (RSI, ATR) — каждый на своей панели снизу.
 const FALLBACK = ['#60a5fa', '#f59e0b', '#a78bfa', '#f472b6', '#34d399', '#fb923c'];
 function drawIndicators(lines) {
@@ -141,7 +148,7 @@ function drawIndicators(lines) {
       priceLineVisible: false, lastValueVisible: pane > 0, crosshairMarkerVisible: false,
       title: pane > 0 ? l.name : '',
       ...(pane > 0 ? { priceFormat: { type: 'price', precision: 2, minMove: 0.01 } } : {}),
-    }, pane).setData(l.points.map(p => ({ time: local(p.time), value: p.value })));
+    }, pane).setData(withGaps(l.points));
   });
   chart.panes().forEach((p, i) => { if (i > 0) p.setHeight(70); });
 }

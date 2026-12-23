@@ -63,7 +63,17 @@ function legendHtml(b: Bar | null, prec: number) {
 
 /** Исполнения → метки как на Bybit: стрелка остриём в цену исполнения, B — покупка, S — продажа.
  *  Несколько в одной свече одной стороны — одна метка по средней цене. */
-export function fillMarkers(fills: Fill[], times: number[]): SeriesMarker<Time>[] {
+export /** Бары без значения — разрыв линии, а не прямая через пропуск (у Supertrend ↑/↓ иначе тянется диагональ) */
+function withGaps(points: { time: number; value: number }[], candles: { time: number }[]) {
+  const byTime = new Map(points.map(p => [p.time, p.value]));
+  const first = points.length ? points[0].time : Infinity;
+  return candles.filter(c => c.time >= first).map(c => {
+    const v = byTime.get(c.time);
+    return v === undefined ? { time: c.time as UTCTimestamp } : { time: c.time as UTCTimestamp, value: v };
+  });
+}
+
+function fillMarkers(fills: Fill[], times: number[]): SeriesMarker<Time>[] {
   if (!times.length) return [];
   const groups = new Map<string, { time: number; side: Fill['side']; qty: number; value: number }>();
   for (const f of fills) {
@@ -211,7 +221,7 @@ export default function TerminalChart(props: Props) {
       time: k.time as UTCTimestamp, value: k.volume, color: k.close >= k.open ? 'rgba(38,166,154,.35)' : 'rgba(239,83,80,.35)',
     })));
     for (const l of d.indicators) {
-      indRef.current.get(l.key)?.setData(l.points.map(p => ({ time: p.time as UTCTimestamp, value: p.value })));
+      indRef.current.get(l.key)?.setData(withGaps(l.points, d.candles));
     }
     if (!hoverRef.current) showLegend(lastBar());
     drawFills();
