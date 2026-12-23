@@ -38,7 +38,10 @@ class BybitExecutorAdapter:
     _instruments: Dict[str, Tuple[Decimal, Decimal, Decimal]] = {}
 
     def __init__(self, api_key: str, api_secret: str, testnet: bool = False, hedge: bool = False):
-        self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet)
+        # 10002 (метка времени) pybit не повторяет: он лишь растит recv_window, а метку «из будущего»
+        # это не лечит — три попытки впустую. Чиним поправку часов и повторяем сами (_run).
+        self._client = HTTP(api_key=api_key, api_secret=api_secret, testnet=testnet,
+                            retry_codes={10006, 30034, 30035, 130035, 130150})
         self._testnet = testnet
         self._hedge = hedge
 
@@ -162,7 +165,15 @@ class BybitExecutorAdapter:
         return f"не удалось выставить плечо {lev}x на Bybit: {msg}"
 
     async def _run(self, fn):
-        return await run_exchange(fn)
+        try:
+            return await run_exchange(fn)
+        except Exception as e:
+            if "10002" not in str(e):
+                raise
+            # часы разошлись с Bybit: поправка по числам из отказа (или новый замер) — и один повтор
+            if not bybit_clock.correct_from_error(str(e)):
+                await run_exchange(bybit_clock.sync)
+            return await run_exchange(fn)
 
     def _side(self, side: str) -> str:
         return "Buy" if side.lower() == "long" else "Sell"

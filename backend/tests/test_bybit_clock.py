@@ -1,7 +1,9 @@
 """Поправка часов для подписанных запросов Bybit (ErrCode 10002 при спешащих часах сервера)."""
 import time
+import pytest
 
 from app.adapters import bybit_clock
+from app.adapters.bybit_executor import BybitExecutorAdapter  # до подмены pybit в test_install
 
 
 def test_measure_offset_when_server_clock_runs_fast(monkeypatch):
@@ -40,3 +42,39 @@ def test_install_replaces_pybit_timestamp(monkeypatch):
     bybit_clock.install()
     bybit_clock.install()  # повторно — без вложенных обёрток
     assert fake.generate_timestamp is bybit_clock.now_ms
+
+
+def test_measure_takes_fastest_sample(monkeypatch):
+    # первый замер с рукопожатием: долгий, время Bybit у его конца — поправка ушла бы вперёд
+    samples = [(0.0, 2000.0, {"time": 1900}), (2000.0, 2100.0, {"time": 2050}), (2100.0, 2300.0, {"time": 2250})]
+    monkeypatch.setattr(bybit_clock, "_fetch_samples", lambda n: samples)
+    assert bybit_clock.measure() == 0
+
+
+def test_slow_measure_keeps_offset(monkeypatch):
+    monkeypatch.setattr(bybit_clock, "_fetch_samples", lambda n: [(0.0, 5000.0, {"time": 4000})])
+    assert bybit_clock.measure() is None
+
+
+def test_correct_from_error_uses_bybit_numbers(monkeypatch):
+    bybit_clock.offset_ms, bybit_clock.last_correct = 1800, 0.0
+    msg = ("invalid request, please check your server timestamp or recv_window param: "
+           "req_timestamp[1798028026505],server_timestamp[1798028025167],recv_window[5000] (ErrCode: 10002)")
+    assert bybit_clock.correct_from_error(msg)
+    assert bybit_clock.offset_ms == 1800 - 1338
+    # параллельный отказ с той же ошибкой — не поправляем второй раз
+    assert bybit_clock.correct_from_error(msg) and bybit_clock.offset_ms == 1800 - 1338
+    assert not bybit_clock.correct_from_error("Too many visits (ErrCode: 10006)")
+    bybit_clock.offset_ms, bybit_clock.last_correct = 0, 0.0
+
+
+@pytest.mark.asyncio
+async def test_run_retries_once_after_timestamp_error():
+    from unittest.mock import MagicMock
+    ex = BybitExecutorAdapter.__new__(BybitExecutorAdapter)
+    bybit_clock.last_correct = 0.0
+    calls = MagicMock(side_effect=[
+        RuntimeError("req_timestamp[2000],server_timestamp[1000],recv_window[5000] (ErrCode: 10002)"),
+        {"retCode": 0}])
+    assert await ex._run(calls) == {"retCode": 0} and calls.call_count == 2
+    bybit_clock.offset_ms, bybit_clock.last_correct = 0, 0.0
