@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ChartDrawings from '@/components/ChartDrawings';
 import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, SeriesMarker, Time, UTCTimestamp } from 'lightweight-charts';
-import type { Candle, CandlesResponse, Fill } from '@/lib/terminal';
+import type { BigTrade, Candle, CandlesResponse, Fill } from '@/lib/terminal';
 
 export interface ChartLine {
   id: string;
@@ -61,9 +61,7 @@ function legendHtml(b: Bar | null, prec: number) {
     + (b.volume !== undefined ? ` Vol ${compact(b.volume)}` : '');
 }
 
-/** Исполнения → метки как на Bybit: стрелка остриём в цену исполнения, B — покупка, S — продажа.
- *  Несколько в одной свече одной стороны — одна метка по средней цене. */
-export /** Бары без значения — разрыв линии, а не прямая через пропуск (у Supertrend ↑/↓ иначе тянется диагональ) */
+/** Бары без значения — разрыв линии, а не прямая через пропуск (у Supertrend ↑/↓ иначе тянется диагональ) */
 function withGaps(points: { time: number; value: number }[], candles: { time: number }[]) {
   const byTime = new Map(points.map(p => [p.time, p.value]));
   const first = points.length ? points[0].time : Infinity;
@@ -73,7 +71,9 @@ function withGaps(points: { time: number; value: number }[], candles: { time: nu
   });
 }
 
-function fillMarkers(fills: Fill[], times: number[]): SeriesMarker<Time>[] {
+/** Исполнения → метки как на Bybit: стрелка остриём в цену исполнения, B — покупка, S — продажа.
+ *  Несколько в одной свече одной стороны — одна метка по средней цене. */
+export function fillMarkers(fills: Fill[], times: number[]): SeriesMarker<Time>[] {
   if (!times.length) return [];
   const groups = new Map<string, { time: number; side: Fill['side']; qty: number; value: number }>();
   for (const f of fills) {
@@ -95,6 +95,22 @@ function fillMarkers(fills: Fill[], times: number[]): SeriesMarker<Time>[] {
       color: buy ? UP : DOWN, text: buy ? 'B' : 'S', size: 1,
     } as SeriesMarker<Time>;
   });
+}
+
+/** $ коротко для метки: 450K, 1.2M */
+function usd(v: number) {
+  return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${Math.round(v / 1e3)}K`;
+}
+
+/** Крупные сделки: кружок в цене заявки, бирюзовый — покупка по рынку, красный — продажа; размер — по сумме */
+function bigMarkers(big: BigTrade[]): SeriesMarker<Time>[] {
+  if (!big.length) return [];
+  const min = Math.min(...big.map(b => b.usd));
+  return big.map(b => ({
+    time: b.time as UTCTimestamp, price: b.price, position: 'atPriceMiddle', shape: 'circle',
+    color: b.buy ? 'rgba(38,166,154,.75)' : 'rgba(239,83,80,.75)',
+    size: Math.min(3, 0.6 + Math.log2(b.usd / min) * 0.5), text: usd(b.usd),
+  }) as SeriesMarker<Time>);
 }
 
 function precisionOf(price: number) {
@@ -229,7 +245,8 @@ export default function TerminalChart(props: Props) {
 
   function drawFills() {
     const p = propsRef.current;
-    markersRef.current?.setMarkers(fillMarkers(p.fills ?? [], p.data.candles.map(c => c.time)));
+    const m = [...fillMarkers(p.fills ?? [], p.data.candles.map(c => c.time)), ...bigMarkers(p.data.big_trades ?? [])];
+    markersRef.current?.setMarkers(m.sort((a, b) => (a.time as number) - (b.time as number)));
   }
 
   useEffect(() => { drawFills(); }, [props.fills]);

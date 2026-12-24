@@ -50,7 +50,12 @@ export interface IndicatorLine {
   points: { time: number; value: number }[];
 }
 
-export interface CandlesResponse { symbol: string; timeframe: string; candles: Candle[]; indicators: IndicatorLine[] }
+/** Крупная сделка Bybit: time — открытие свечи (с), price — средняя цена заявки */
+export interface BigTrade { time: number; price: number; usd: number; buy: boolean }
+
+export interface CandlesResponse {
+  symbol: string; timeframe: string; candles: Candle[]; indicators: IndicatorLine[]; big_trades?: BigTrade[];
+}
 
 export interface OrderPayload {
   symbol: string; side: Side; order_type: 'market' | 'limit'; amount_usdt: number; leverage: number;

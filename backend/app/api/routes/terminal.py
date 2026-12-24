@@ -31,6 +31,8 @@ from app.api.deps import get_current_user
 from app.application import candle_cache
 from app.core.database import get_db, release
 from app.domain.indicators.standard import INDICATORS, compute
+from app.adapters import binance_flow
+from app.application.big_trades import big_trades, top_per_bar
 from app.domain.signals.chart_series import INTERVAL_MS
 from app.domain.terminal.orders import OrderRequest, validate_stops
 from app.models import Bot, Position, TerminalAction, User
@@ -541,6 +543,17 @@ async def candles(symbol: str = Query(..., min_length=5, max_length=30), timefra
             lines = await asyncio.to_thread(compute, df, indicators)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+    names = {i.split(":")[0].strip().lower() for i in indicators.split(",")}
+    if "cvd" in names:
+        flow = await candle_cache.get_range("binance_flow", sym, timeframe, shown_from, to_ms,
+                                            lambda s, e: binance_flow.taker_klines(sym, timeframe, s, e))
+        if flow:
+            lines.append({"key": "cvd", "name": "CVD Binance", "pane": "cvd", "color": "#38bdf8",
+                          "style": "line", "points": binance_flow.cvd(flow)})
+    big: List[dict] = []
+    if "big" in names:
+        big_trades.touch(sym)
+        big = top_per_bar(await big_trades.read(sym, shown_from, to_ms), iv)
     sec = lambda ms: ms // 1000  # noqa: E731
     return {
         "symbol": sym, "timeframe": timeframe, "source": source,
@@ -548,4 +561,6 @@ async def candles(symbol: str = Query(..., min_length=5, max_length=30), timefra
                      "close": c["close"], "volume": c["volume"]} for c in rows if c["timestamp"] >= shown_from],
         "indicators": [dict(l, points=[{"time": sec(p["time"]), "value": p["value"]}
                                        for p in l["points"] if p["time"] >= shown_from]) for l in lines],
+        # крупные сделки: time — открытие свечи (с), price — средняя цена заявки, usd, buy — покупка по рынку
+        "big_trades": [{"time": sec(x["t"] // iv * iv), "price": x["p"], "usd": x["u"], "buy": x["b"]} for x in big],
     }

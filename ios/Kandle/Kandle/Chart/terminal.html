@@ -32,7 +32,7 @@ const TZ = -new Date().getTimezoneOffset() * 60;   // подписи време�
 const local = t => t + TZ;
 
 let chart = null, candles = null, volume = null, lastBar = null, viewKey = '', priceLines = [];
-let markers = null, barTimes = [], pendingFills = [];
+let markers = null, barTimes = [], pendingFills = [], bigTrades = [];
 let prec = 2, touching = false;
 
 function precisionOf(p) { return p >= 1000 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : p >= 0.01 ? 5 : 8; }
@@ -97,6 +97,7 @@ function setCandles(data, palette) {
   candles.setData(bars.map(({ volume, ...b }) => b));
   markers = LC.createSeriesMarkers(candles, []);
   barTimes = bars.map(b => b.time);
+  bigTrades = data.big_trades || [];
   // объём — снизу, своей шкалой без подписей, полупрозрачный цвет свечи
   volume = chart.addSeries(LC.HistogramSeries, {
     priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
@@ -194,11 +195,24 @@ function setFills(fills) {
     g.qty += f.qty; g.value += f.qty * f.price;
     groups.set(key, g);
   }
-  markers.setMarkers([...groups.values()].filter(g => g.qty > 0).sort((a, b) => a.time - b.time).map(g => {
+  const own = [...groups.values()].filter(g => g.qty > 0).map(g => {
     const buy = g.side === 'buy';
     // остриё — в цену: стрелка вверх — под ценой, вниз — над ней; буква — с другой стороны
     return { time: g.time, price: g.value / g.qty, position: buy ? 'atPriceBottom' : 'atPriceTop',
              shape: buy ? 'arrowUp' : 'arrowDown', color: buy ? C.up : C.down, text: buy ? 'B' : 'S', size: 1 };
+  });
+  markers.setMarkers([...own, ...bigMarkers()].sort((a, b) => a.time - b.time));
+}
+
+/// Крупные сделки: кружок в цене заявки, бирюзовый — покупка по рынку, красный — продажа; размер — по сумме
+function bigMarkers() {
+  if (!bigTrades.length) return [];
+  const min = Math.min(...bigTrades.map(b => b.usd));
+  const usd = v => v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : Math.round(v / 1e3) + 'K';
+  return bigTrades.map(b => ({
+    time: local(b.time), price: b.price, position: 'atPriceMiddle', shape: 'circle',
+    color: b.buy ? 'rgba(38,166,154,.75)' : 'rgba(239,83,80,.75)',
+    size: Math.min(3, 0.6 + Math.log2(b.usd / min) * 0.5), text: usd(b.usd),
   }));
 }
 

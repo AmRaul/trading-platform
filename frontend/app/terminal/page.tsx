@@ -32,6 +32,7 @@ const IND_PRESETS = [
   { k: 'ema:20', l: 'EMA 20' }, { k: 'ema:50', l: 'EMA 50' }, { k: 'ema:200', l: 'EMA 200' },
   { k: 'bb:20:2', l: 'Bollinger' }, { k: 'vwap', l: 'VWAP' }, { k: 'st:10:3', l: 'Supertrend' },
   { k: 'mrc:200', l: 'MRC' }, { k: 'donchian:20', l: 'Donchian 20' }, { k: 'rsi:14', l: 'RSI' }, { k: 'atr:14', l: 'ATR' },
+  { k: 'cvd', l: 'CVD' }, { k: 'big', l: 'Крупные сделки' },
 ];
 
 interface Confirm { title: string; rows: [string, string][]; danger?: boolean; ok: string; resolve: (v: boolean) => void }
