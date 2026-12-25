@@ -71,6 +71,8 @@ async def lifespan(app: FastAPI):
     clock_task.cancel()
     from app.api.routes.websocket import account_streams
     await account_streams.close_all()   # личные потоки счетов терминала
+    from app.application.big_trades import big_trades
+    await big_trades.stop()
     await event_relay.stop()
     await status_publisher.stop()
     await command_consumer.stop()

@@ -100,7 +100,9 @@ INDICATORS = {
     "ema": "EMA (длина)", "sma": "SMA (длина)", "bb": "Bollinger (длина, множитель)", "rsi": "RSI (длина)",
     "atr": "ATR (длина)", "st": "Supertrend (период, множитель) — код ботов", "mrc": "MRC (длина) — код ботов",
     "donchian": "Donchian (длина)", "vwap": "VWAP за сутки UTC",
+    "cvd": "CVD — накопленная дельта тейкеров Binance", "big": "Крупные сделки Bybit",
 }
+FLOW = ("cvd", "big")   # не из свечей: считает маршрут терминала (adapters/binance_flow, application/big_trades)
 
 
 def compute(df: pd.DataFrame, spec: str) -> List[Dict]:
@@ -114,6 +116,8 @@ def compute(df: pd.DataFrame, spec: str) -> List[Dict]:
         name = name.lower()
         if name not in INDICATORS:
             raise ValueError(f"неизвестный индикатор {name!r}; есть: {', '.join(INDICATORS)}")
+        if name in FLOW:
+            continue
         if name in ("ema", "sma"):
             n = _length(_params(parts, [20])[0])
             vals = ema(close, n) if name == "ema" else sma(close, n)

@@ -37,7 +37,7 @@ struct TerminalChart: View {
     static let indicatorPresets = [
         ("ema:20", "EMA 20"), ("ema:50", "EMA 50"), ("ema:200", "EMA 200"), ("bb:20:2", "Bollinger"),
         ("vwap", "VWAP"), ("st:10:3", "Supertrend"), ("mrc:200", "MRC"), ("donchian:20", "Donchian 20"),
-        ("rsi:14", "RSI"), ("atr:14", "ATR"),
+        ("rsi:14", "RSI"), ("atr:14", "ATR"), ("cvd", "CVD"), ("big", "Крупные сделки"),
     ]
 
     private var indicators: Set<String> { Set(indicatorsRaw.split(separator: ",").map(String.init)) }
@@ -216,13 +216,15 @@ struct TerminalChart: View {
         do {
             let data = try await APIClient.shared.getData(
                 "/api/terminal/candles?symbol=\(symbol)&timeframe=\(tf)&bars=500&source=\(source)&indicators=\(spec)")
-            struct Reply: Decodable { let candles: [MarketFeed.Bar]; let indicators: [IndicatorLine] }
-            struct Page: Encodable { let key: String; let candles: [MarketFeed.Bar]; let indicators: [IndicatorLine] }
+            struct Reply: Decodable { let candles: [MarketFeed.Bar]; let indicators: [IndicatorLine]; let big_trades: [BigTrade]? }
+            struct Page: Encodable {
+                let key: String; let candles: [MarketFeed.Bar]; let indicators: [IndicatorLine]; let big_trades: [BigTrade]
+            }
             let reply = try JSONDecoder().decode(Reply.self, from: data)
             guard symbol == terminal.symbol, tf == terminal.timeframe, spec == indicatorSpec else { return }
             // key без индикаторов: включили индикатор — график остаётся там, куда его долистали
             candlesJSON = try JSONEncoder().encode(Page(key: "\(symbol)|\(tf)", candles: reply.candles,
-                                                        indicators: reply.indicators))
+                                                        indicators: reply.indicators, big_trades: reply.big_trades ?? []))
             error = nil
         } catch is CancellationError {
         } catch {
@@ -231,6 +233,9 @@ struct TerminalChart: View {
             if symbol != terminal.symbol || tf != terminal.timeframe { candlesJSON = nil }
         }
     }
+
+    /// Крупная сделка Bybit: time — открытие свечи (с), price — средняя цена заявки
+    struct BigTrade: Codable { let time: Int; let price: Double; let usd: Double; let buy: Bool }
 
     /// Линия индикатора с сервера: pane — "price" (поверх свечей) или своя панель снизу (RSI, ATR)
     struct IndicatorLine: Codable {
