@@ -33,6 +33,7 @@ export default function EditBotModal({ bot, onClose }: { bot: Bot; onClose: () =
     sl_after_order3: bot.config.sl_after_order3 ?? 2,
     use_trailing: bot.config.use_trailing ?? true,
     trailing_percent: bot.config.trailing_percent ?? 1.5,
+    trailing_from_order: bot.config.trailing_from_order ?? null,
     sl_breakeven_on_order2: bot.config.sl_breakeven_on_order2 ?? true,
     cycle: bot.config.cycle ?? false,
     entry_signal: bot.config.entry_signal ?? null,
@@ -300,6 +301,16 @@ export default function EditBotModal({ bot, onClose }: { bot: Bot; onClose: () =
               <input type="number" value={formData.trailing_percent}
                 onChange={(e) => setFormData({ ...formData, trailing_percent: parseFloat(e.target.value) })}
                 className="w-full px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded" step="0.1" />
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Трейлинг с ордера</label>
+              <select value={formData.trailing_from_order ?? ''}
+                onChange={(e) => setFormData({ ...formData, trailing_from_order: e.target.value ? parseInt(e.target.value) : null })}
+                className="w-full px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded">
+                <option value="">авто (2-й / 3-й)</option>
+                {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}-го</option>)}
+              </select>
             </div>
 
             <div className="flex items-center">

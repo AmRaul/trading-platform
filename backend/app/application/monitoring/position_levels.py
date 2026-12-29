@@ -74,8 +74,8 @@ def position_levels(
         out["trailing"] = {"active": False, "note": "трейлинг выключен" if not calc.is_dca() else "у DCA трейлинга нет"}
     elif not trailing_enabled:
         out["trailing"] = {"active": False, "note": "трейлинг снят для этой позиции вручную (стоп закреплён)"}
-    elif len(orders) < 2:
-        out["trailing"] = {"active": False, "note": "трейлинг включится после 2-го ордера"}
+    elif len(orders) < calc.trailing_start():
+        out["trailing"] = {"active": False, "note": f"трейлинг включится после {calc.trailing_start()}-го ордера"}
     else:
         t = config["trailing_percent"] / 100
         if current_sl:

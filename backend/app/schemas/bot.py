@@ -114,6 +114,8 @@ class StrategyConfig(BaseModel):
     # Common
     use_trailing: bool = Field(default=True)
     trailing_percent: float = Field(default=1.5, gt=0, le=20)
+    # с какого ордера включается трейлинг: 1 — сразу с входа; None — как раньше (со 2-го при безубытке, иначе с 3-го)
+    trailing_from_order: Optional[int] = Field(default=None, ge=1, le=8)
     tp_percent: float = Field(default=3.0, gt=0, le=100)
     cycle: bool = Field(default=False)
 

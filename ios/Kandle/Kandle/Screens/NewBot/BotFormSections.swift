@@ -43,6 +43,12 @@ struct ExitSection: View {
             Toggle("Трейлинг-стоп", isOn: $draft.useTrailing)
             if draft.useTrailing {
                 NumberRow(title: "Трейлинг", value: $draft.trailingPercent, suffix: "%")
+                if draft.botType == .pyramiding {
+                    Picker("Трейлинг с ордера", selection: $draft.trailingFromOrder) {
+                        Text("Авто").tag(0)
+                        ForEach(1...5, id: \.self) { Text("\($0)-го").tag($0) }
+                    }
+                }
             }
             if draft.botType == .pyramiding {
                 DisclosureGroup("Безубыток и стоп после доборов", isExpanded: $showDetails) {
