@@ -100,6 +100,32 @@ class PositionCalculator:
             sl_pct = sl_initial / 100
             return (avg_price * (1 - sl_pct) if side == "LONG" else avg_price * (1 + sl_pct)), "dca"
 
+        base_sl, base_type = self._base_stop(side, orders)
+        if not (self.config.get("use_trailing", False) and trailing_enabled
+                and order_count >= self.trailing_start()):
+            return base_sl, base_type
+
+        trailing_pct = self.config["trailing_percent"] / 100
+        if side == "LONG":
+            trailing_sl = current_price * (1 - trailing_pct)
+            final_sl = max(base_sl, trailing_sl) if base_sl else trailing_sl
+        else:
+            trailing_sl = current_price * (1 + trailing_pct)
+            final_sl = min(base_sl, trailing_sl) if base_sl else trailing_sl
+        return final_sl, ("trailing" if final_sl == trailing_sl else base_type)
+
+    def trailing_start(self) -> int:
+        """С какого ордера работает трейлинг. trailing_from_order задан — с него (1 — сразу с входа);
+        нет — как было всегда: со 2-го при безубытке на 2-м ордере, иначе с 3-го."""
+        n = self.config.get("trailing_from_order")
+        if n:
+            return max(1, int(n))
+        return 2 if self.config.get("sl_breakeven_on_order2", True) else 3
+
+    def _base_stop(self, side: str, orders: List[OrderInfo]) -> Tuple[float, str]:
+        """Стоп без трейлинга: (цена, тип); 0 — калькулятор стоп не ведёт."""
+        order_count = len(orders)
+        sl_initial = self.config.get("sl_initial")
         # sl_initial защищает только вход (order #1) и, если брейкивен на 2-м
         # ордере выключен, второй ордер. С order_count 3+ позиция всегда
         # переходит на sl_after_order3/trailing — выключение начального SL
@@ -137,20 +163,6 @@ class PositionCalculator:
                 dynamic_sl = avg_price * (1 - offset)
             else:
                 dynamic_sl = avg_price * (1 + offset)
-
-        if self.config.get("use_trailing", False) and trailing_enabled:
-            trailing_pct = self.config["trailing_percent"] / 100
-            if side == "LONG":
-                trailing_sl = current_price * (1 - trailing_pct)
-                final_sl = max(dynamic_sl, trailing_sl)
-            else:
-                trailing_sl = current_price * (1 + trailing_pct)
-                if trailing_sl <= current_price:
-                    return dynamic_sl, "dynamic"
-                final_sl = min(dynamic_sl, trailing_sl)
-
-            sl_type = "trailing" if final_sl == trailing_sl else "dynamic"
-            return final_sl, sl_type
 
         return dynamic_sl, "dynamic"
 

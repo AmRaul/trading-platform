@@ -62,6 +62,8 @@ export interface BotConfig {
   sl_initial: number | null;
   use_trailing: boolean;
   trailing_percent: number;
+  /** с какого ордера трейлинг; null — авто: со 2-го при безубытке, иначе с 3-го */
+  trailing_from_order?: number | null;
   tp_percent: number;
   cycle: boolean;
   entry_signal?: EntrySignal | null;

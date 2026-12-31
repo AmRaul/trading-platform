@@ -53,6 +53,7 @@ export default function CreateBotModal({ onClose, initial, onCreated }: {
     sl_after_order3: 2,
     use_trailing: true,
     trailing_percent: 1.5,
+    trailing_from_order: null as number | null,
     sl_breakeven_on_order2: true,
     cycle: false,
     entry_signal: null as EntrySignal | null,
@@ -373,6 +374,16 @@ export default function CreateBotModal({ onClose, initial, onCreated }: {
               <input type="number" value={formData.trailing_percent}
                 onChange={(e) => setFormData({ ...formData, trailing_percent: parseFloat(e.target.value) })}
                 className="w-full px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded" step="0.1" />
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Трейлинг с ордера</label>
+              <select value={formData.trailing_from_order ?? ''}
+                onChange={(e) => setFormData({ ...formData, trailing_from_order: e.target.value ? parseInt(e.target.value) : null })}
+                className="w-full px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded">
+                <option value="">авто (2-й / 3-й)</option>
+                {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n}-го</option>)}
+              </select>
             </div>
 
             <div className="flex items-center">

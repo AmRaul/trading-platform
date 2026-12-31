@@ -88,6 +88,8 @@ struct BotDraft {
     var tpPercent = 3.0
     var useTrailing = true
     var trailingPercent = 1.5
+    /// С какого ордера трейлинг; 0 — авто (со 2-го при безубытке, иначе с 3-го)
+    var trailingFromOrder = 0
     var slBreakevenOnOrder2 = true
     var slBreakevenPlus = 0.5
     var slAfterOrder3 = 2.0
@@ -160,6 +162,7 @@ struct BotDraft {
         tpPercent = c["tp_percent"]?.double ?? tpPercent
         useTrailing = c["use_trailing"]?.bool ?? useTrailing
         trailingPercent = c["trailing_percent"]?.double ?? trailingPercent
+        trailingFromOrder = c["trailing_from_order"]?.int ?? 0
         slBreakevenOnOrder2 = c["sl_breakeven_on_order2"]?.bool ?? slBreakevenOnOrder2
         slBreakevenPlus = c["sl_breakeven_plus"]?.double ?? slBreakevenPlus
         slAfterOrder3 = c["sl_after_order3"]?.double ?? slAfterOrder3
@@ -238,6 +241,7 @@ struct BotDraft {
         c["tp_percent"] = .number(tpPercent)
         c["use_trailing"] = .bool(useTrailing)
         c["trailing_percent"] = .number(trailingPercent)
+        c["trailing_from_order"] = trailingFromOrder > 0 ? .number(Double(trailingFromOrder)) : .null
         c["sl_breakeven_on_order2"] = .bool(slBreakevenOnOrder2)
         c["sl_breakeven_plus"] = .number(slBreakevenPlus)
         c["sl_after_order3"] = .number(slAfterOrder3)
